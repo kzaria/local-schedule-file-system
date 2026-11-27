@@ -45,7 +45,7 @@ jobs:
   cli-linux:
     name: CLI Linux (${{ matrix.arch }}, musl statique)
     needs: test
-    runs-on: ubuntu-latest
+    runs-on: ubuntu-24.04
     strategy:
       matrix:
         include:
@@ -83,7 +83,7 @@ jobs:
   ui-e2e:
     name: Interface (Playwright)
     needs: test
-    runs-on: ubuntu-latest
+    runs-on: ubuntu-24.04
     steps:
       - uses: actions/checkout@v5
       - uses: dtolnay/rust-toolchain@stable
@@ -218,7 +218,7 @@ jobs:
   macos:
     name: macOS (CLI + .dmg universel)
     needs: test
-    runs-on: macos-14
+    runs-on: macos-15
     steps:
       - uses: actions/checkout@v5
       - uses: dtolnay/rust-toolchain@stable
@@ -257,7 +257,7 @@ jobs:
   android:
     name: APK Android
     needs: test
-    runs-on: ubuntu-latest
+    runs-on: ubuntu-24.04
     env:
       NDK_VERSION: 27.2.12479018
     steps:
