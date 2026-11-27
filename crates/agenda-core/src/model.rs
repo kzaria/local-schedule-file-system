@@ -163,7 +163,7 @@ impl Event {
             Some(i) => i.tags(&raw_tags),
             None => Arc::from(raw_tags.into_iter().map(Arc::<str>::from).collect::<Vec<_>>()),
         };
-        let alarm = parse_alarms(&doc.get("alarm")).map(|a| match intern.as_deref_mut() {
+        let alarm = parse_alarms(&doc.get("alarm")).map(|a| match intern {
             Some(i) => i.alarms(a),
             None => Arc::from(a),
         });
@@ -213,7 +213,10 @@ impl Event {
                 None => None,
             }
         };
-        let duration = doc.plain_str("duration").and_then(parse_duration).or_else(|| opt_fast(doc, "duration").and_then(|d| parse_duration(&d)));
+        let duration = doc
+            .plain_str("duration")
+            .and_then(parse_duration)
+            .or_else(|| opt_fast(doc, "duration").and_then(|d| parse_duration(&d)));
         let except: Vec<When> = if doc.raw("except").is_some() {
             doc.value("except").as_list().iter().filter_map(|s| When::parse(s)).collect()
         } else {
@@ -256,7 +259,7 @@ impl Event {
             }
         };
         let alarm = if doc.raw("alarm").is_some() {
-            parse_alarms(&doc.value("alarm")).map(|a| match intern.as_deref_mut() {
+            parse_alarms(&doc.value("alarm")).map(|a| match intern {
                 Some(i) => i.alarms(a),
                 None => Arc::from(a),
             })
@@ -267,10 +270,8 @@ impl Event {
             .plain_str("location")
             .map(Box::<str>::from)
             .or_else(|| opt_fast(doc, "location").map(String::into_boxed_str));
-        let uid = doc
-            .plain_str("uid")
-            .map(Box::<str>::from)
-            .or_else(|| opt_fast(doc, "uid").map(String::into_boxed_str));
+        let uid =
+            doc.plain_str("uid").map(Box::<str>::from).or_else(|| opt_fast(doc, "uid").map(String::into_boxed_str));
         let status_code = parse_status_code(doc.plain_str("status").or_else(|| doc.raw("status")));
         Ok(Event {
             id,
@@ -409,7 +410,7 @@ impl Task {
             Some(i) => i.tags(&raw_tags),
             None => Arc::from(raw_tags.into_iter().map(Arc::<str>::from).collect::<Vec<_>>()),
         };
-        let alarm = parse_alarms(&doc.get("alarm")).map(|a| match intern.as_deref_mut() {
+        let alarm = parse_alarms(&doc.get("alarm")).map(|a| match intern {
             Some(i) => i.alarms(a),
             None => Arc::from(a),
         });
@@ -470,7 +471,7 @@ impl Task {
             }
         };
         let alarm = if doc.raw("alarm").is_some() {
-            parse_alarms(&doc.value("alarm")).map(|a| match intern.as_deref_mut() {
+            parse_alarms(&doc.value("alarm")).map(|a| match intern {
                 Some(i) => i.alarms(a),
                 None => Arc::from(a),
             })
@@ -494,19 +495,7 @@ impl Task {
                 None => None,
             }
         };
-        Ok(Task {
-            id,
-            title,
-            status,
-            due,
-            priority,
-            calendar,
-            tags,
-            done_at,
-            repeat,
-            alarm,
-            body: Box::from(doc.body),
-        })
+        Ok(Task { id, title, status, due, priority, calendar, tags, done_at, repeat, alarm, body: Box::from(doc.body) })
     }
 
     pub fn is_open(&self) -> bool {

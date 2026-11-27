@@ -398,7 +398,8 @@ pub(crate) fn calendars(st: &Store) -> R {
         .calendars
         .values()
         .map(|c| {
-            let n = counts.get(c.name.as_str()).copied().unwrap_or(0) + st.subs.get(&c.name).map(|x| x.len()).unwrap_or(0);
+            let n =
+                counts.get(c.name.as_str()).copied().unwrap_or(0) + st.subs.get(&c.name).map(|x| x.len()).unwrap_or(0);
             c.to_json().set("count", n)
         })
         .collect();
@@ -613,15 +614,7 @@ pub(crate) fn alarms(st: &Store, p: &Json) -> R {
     if to_utc <= from_utc || to_utc - from_utc > 400 * DAY {
         return Err("intervalle de rappels invalide".into());
     }
-    let sub_max = st
-        .subs
-        .values()
-        .flatten()
-        .filter_map(|e| e.alarm.as_deref())
-        .flatten()
-        .copied()
-        .max()
-        .unwrap_or(0);
+    let sub_max = st.subs.values().flatten().filter_map(|e| e.alarm.as_deref()).flatten().copied().max().unwrap_or(0);
     let cal_max = st.calendars.values().flat_map(|c| c.alarm.iter()).copied().max().unwrap_or(0);
     let max_off = st.time_index.max_alarm_off.max(sub_max).max(cal_max).clamp(0, 60 * DAY);
     let wf = st.local.to_local(from_utc - DAY);
@@ -665,7 +658,10 @@ pub(crate) fn alarms(st: &Store, p: &Json) -> R {
                         .set("location", o.ev.location.as_deref())
                         .set(
                             "body",
-                            format!("{when}{}", o.ev.location.as_deref().map(|l| format!(" · {l}")).unwrap_or_default()),
+                            format!(
+                                "{when}{}",
+                                o.ev.location.as_deref().map(|l| format!(" · {l}")).unwrap_or_default()
+                            ),
                         )
                         .set("offset", format_duration(off)),
                 ));
@@ -718,25 +714,16 @@ pub(crate) fn alarms(st: &Store, p: &Json) -> R {
 pub(crate) fn ics_export(st: &Store, p: &Json) -> R {
     let filter = p.get("calendars").str_list();
     let subs = p.get("include_subscriptions").as_bool().unwrap_or(false);
-    let evs: Vec<&Event> = (if subs {
-        Box::new(st.all_events()) as Box<dyn Iterator<Item = &Event>>
-    } else {
-        Box::new(st.events())
-    })
-    .filter(|e| visible(st, e.calendar.as_deref(), &filter, true))
-    .collect();
+    let evs: Vec<&Event> =
+        (if subs { Box::new(st.all_events()) as Box<dyn Iterator<Item = &Event>> } else { Box::new(st.events()) })
+            .filter(|e| visible(st, e.calendar.as_deref(), &filter, true))
+            .collect();
     let tasks: Vec<&Task> = if p.get("tasks").as_bool().unwrap_or(true) {
         st.tasks().filter(|t| visible(st, t.calendar.as_deref(), &filter, true)).collect()
     } else {
         vec![]
     };
-    Ok(Json::from(crate::ical::export(
-        &evs,
-        &tasks,
-        &st.local,
-        p.get("name").as_str().unwrap_or("Agenda"),
-        now_utc(),
-    )))
+    Ok(Json::from(crate::ical::export(&evs, &tasks, &st.local, p.get("name").as_str().unwrap_or("Agenda"), now_utc())))
 }
 
 pub(crate) fn sub_targets(st: &Store) -> R {

@@ -451,14 +451,14 @@ impl Store {
 
     /// Occurrences dont l'intervalle croise `[from, to)` (heures murales locales).
     /// Utilise l'index temporel par mois pour ne visiter que les événements candidats.
-    pub fn occurrences(&self, from: DateTime, to: DateTime) -> Vec<Occ<'_>> {
+    pub fn occurrences<'a>(&'a self, from: DateTime, to: DateTime) -> Vec<Occ<'a>> {
         let fu = self.local.to_utc(from);
         let tu = self.local.to_utc(to);
         let utc = Tz::utc();
-        let mut out = Vec::new();
+        let mut out: Vec<Occ<'a>> = Vec::new();
         let (fw, tw) = (from.secs() - 2 * DAY, to.secs() + 2 * DAY);
 
-        let mut check_event = |ev: &Event| {
+        let mut check_event = |ev: &'a Event| {
             // préfiltre en heure murale (les décalages horaires restent sous 26 h) :
             // évite tout calcul de fuseau pour les événements ponctuels hors fenêtre
             if ev.repeat.is_none() {
@@ -568,7 +568,9 @@ impl Store {
         for ev in self.subs.values().flatten() {
             check_event(ev);
         }
-        out.sort_by(|a, b| (!a.all_day, a.start_utc, a.ev.title.as_ref()).cmp(&(!b.all_day, b.start_utc, b.ev.title.as_ref())));
+        out.sort_by(|a, b| {
+            (!a.all_day, a.start_utc, a.ev.title.as_ref()).cmp(&(!b.all_day, b.start_utc, b.ev.title.as_ref()))
+        });
         out
     }
 
@@ -909,8 +911,13 @@ impl Store {
                         continue;
                     }
                     let id: Arc<str> = Arc::from(rel.as_str());
-                    let item =
-                        parse_item_with(Arc::clone(&id), &raw, meta.modified().ok(), meta.len(), Some(&mut self.intern));
+                    let item = parse_item_with(
+                        Arc::clone(&id),
+                        &raw,
+                        meta.modified().ok(),
+                        meta.len(),
+                        Some(&mut self.intern),
+                    );
                     self.remember(rel, &raw);
                     self.insert_item(id, item);
                     self.resolve_zone_of(rel);

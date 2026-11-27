@@ -101,7 +101,10 @@ fn is_readonly_method(method: &str) -> bool {
 
 impl Api {
     pub fn new() -> Api {
-        Api { inner: RwLock::new(Inner { store: None, watcher: None, tz_override: None }), poll: Duration::from_secs(3) }
+        Api {
+            inner: RwLock::new(Inner { store: None, watcher: None, tz_override: None }),
+            poll: Duration::from_secs(3),
+        }
     }
 
     /// Période de scrutation (secours quand inotify est indisponible).

@@ -35,7 +35,8 @@ fn main() {
     let r0 = rss();
     let st = Store::open(&dir, false, Tz::utc()).unwrap();
     let r1 = rss();
-    let body: usize = st.events().map(|e| e.body.len()).sum::<usize>() + st.tasks().map(|t| t.body.len()).sum::<usize>();
+    let body: usize =
+        st.events().map(|e| e.body.len()).sum::<usize>() + st.tasks().map(|t| t.body.len()).sum::<usize>();
     println!("RSS avant {r0} Ko, après {r1} Ko ; raw 0 Ko, body {} Ko, items {}", body / 1024, st.items.len());
     println!("tas vivant : {} Ko", LIVE.load(Ordering::Relaxed) / 1024);
     println!(

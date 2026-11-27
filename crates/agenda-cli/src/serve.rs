@@ -271,7 +271,8 @@ impl Server {
                 if !r.header("content-type").map(|c| c.starts_with("application/json")).unwrap_or(false)
                     || !self.origin_ok(&r)
                 {
-                    return json_err(s, 403, "requête refusée (Content-Type JSON et même origine requis)", false) && false;
+                    return json_err(s, 403, "requête refusée (Content-Type JSON et même origine requis)", false)
+                        && false;
                 }
                 let method = &p[5..];
                 let body = String::from_utf8_lossy(&r.body);
