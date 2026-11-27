@@ -118,7 +118,7 @@ export function renderWeek(app, el, keep) {
       const compact = dur < 75;
       const w = (100 * g.span) / g.cols;
       const leftPct = (100 * g.col) / g.cols;
-      const cls = ['ev', tiny ? 'tiny' : short ? 'short' : compact ? 'compact' : '', g.x.b <= nowAbs ? 'past' : '', e.readonly ? 'readonly' : '', e.status === 'cancelled' ? 'cancelled' : ''].filter(Boolean).join(' ');
+      const cls = ['ev', tiny ? 'tiny' : short ? 'short' : compact ? 'compact' : '', g.cols > 1 && g.span === 1 ? 'narrow' : '', g.x.b <= nowAbs ? 'past' : '', e.readonly ? 'readonly' : '', e.status === 'cancelled' ? 'cancelled' : ''].filter(Boolean).join(' ');
       const timeStr = `${hm(mins(e.start))} – ${hm(mins(e.end))}`;
       const locStr = e.location && !short && !compact ? ` · ${esc(e.location)}` : e.location && compact ? ` · ${esc(e.location)}` : '';
       const rec = e.recurring ? ' ↻' : '';

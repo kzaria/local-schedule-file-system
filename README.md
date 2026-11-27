@@ -135,14 +135,15 @@ fichiers (5 000 événements dont 100 répétés, 1 000 tâches) :
 
 | Mesure | Résultat |
 |---|---|
-| Ouverture du dossier | ~35–44 ms |
-| Calcul des occurrences d'un mois (1 088) | ~0,7 ms (appel API complet avec JSON : ~2,9 ms) |
-| Recherche | ~5 ms |
-| `brief` | ~1,1 ms |
-| Langage naturel | ~25 µs |
-| CLI statique (musl, interface web et polices incluses) | ~1,7 Mo |
-| Mémoire du serveur `agenda serve` (musl) | ~8,5 Mo de RSS avec 6 000 fichiers chargés |
-| Application de bureau (Linux) | ~5 Mo, WebView du système (pas de Chromium embarqué) |
+| Ouverture du dossier | ~28–37 ms |
+| Calcul des occurrences d'un mois (1 088, appel API complet avec JSON) | ~0,74 ms |
+| Recherche | ~1,9 ms |
+| `brief` | ~0,47 ms |
+| Langage naturel | ~17 µs |
+| Rappels sur 7 jours | ~0,51 ms |
+| CLI statique (musl, interface web et polices incluses) | ~1,6 Mo |
+| Mémoire vive sur 6 000 fichiers (`memtest`) | ~2,3 Mo de tas vivant (~6,1 Mo RSS) |
+| Application de bureau (Linux) | ~5,2 Mo, WebView du système (pas de Chromium embarqué) |
 
 ## Construire depuis les sources
 

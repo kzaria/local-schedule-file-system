@@ -484,7 +484,8 @@ svg:where(:not([width])) { width: 18px; height: 18px; flex: none; }
 .month.compact .day-cell { padding: 4px 0; display: flex; flex-direction: column; align-items: center; gap: 4px; box-shadow: none; }
 .month.compact .dots { display: flex; gap: 3px; height: 6px; }
 .month.compact .dots i { width: 5px; height: 5px; border-radius: 50%; background: var(--c); }
-.month.compact .day-cell.sel { background: color-mix(in srgb, var(--accent) 11%, transparent); }
+.month.compact .day-cell.today { background: transparent; }
+.month.compact .day-cell.sel { background: color-mix(in srgb, var(--accent) 11%, transparent); border-radius: 10px; }
 .month.compact .num.first::after { display: none; }
 .month-day-list { flex: 1; overflow-y: auto; padding-top: 12px; }
 
@@ -678,6 +679,7 @@ svg:where(:not([width])) { width: 18px; height: 18px; flex: none; }
 }
 .ev.short b { flex: 0 1 auto; }
 .ev.short .meta { display: block; white-space: nowrap; flex: none; font-size: 11px; opacity: .88; }
+.ev.short.narrow .meta { display: none; }
 
 .ev.tiny {
   padding: 0 6px 0 10px;
