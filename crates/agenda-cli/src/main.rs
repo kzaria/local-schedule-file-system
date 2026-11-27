@@ -19,7 +19,12 @@ Consulter
   today                      aujourd'hui (événements et tâches)
   week                       les 7 prochains jours
   list [--from D] [--to D] [--days N]
-  tasks [--all]              tâches ouvertes (--all : toutes)
+  tasks [--all] [--folder D] [--tag T] [--parent ID] [--no-deferred]
+  query [FILTRES…] [TEXTE]   requête composable (--kind, --folder, --calendar, --tag, --status,
+                               --priority, --parent, --has-url, --actionable, --due-before,
+                               --due-after, --scheduled-before, --scheduled-after,
+                               --where CHAMP=VAL, --sort, --limit)
+  folders                    arborescence des dossiers (events/, tasks/)
   search TEXTE               recherche (insensible aux accents)
   show ID                    un élément complet
   free [--from D] [--to D] [--min 30] [--day-start 08:00] [--day-end 20:00]
@@ -27,8 +32,9 @@ Consulter
   conflicts                  conflits de synchronisation
 
 Modifier
-  add TEXTE [--dry-run]      ajout en langage naturel :
-                               agenda add \"Dentiste vendredi 14h-15h @Cabinet #santé\"
+  add TEXTE [--folder D] [--dry-run]   ajout en langage naturel :
+                               agenda add \"Visio vendredi 14h https://meet.example.org/a #projet\"
+  mv ID [--folder D] [--name N] [--no-refs]   déplacer/renommer dans un sous-dossier
   done ID | undone ID        terminer / rouvrir une tâche
   rm ID                      mettre à la corbeille
   undo | redo
@@ -137,6 +143,9 @@ impl Args {
     fn get(&self, k: &str) -> Option<&str> {
         self.flags.iter().rev().find(|(f, _)| f == k).and_then(|(_, v)| v.as_deref())
     }
+    fn get_all(&self, k: &str) -> Vec<&str> {
+        self.flags.iter().filter(|(f, _)| f == k).filter_map(|(_, v)| v.as_deref()).collect()
+    }
     fn has(&self, k: &str) -> bool {
         self.flags.iter().any(|(f, _)| f == k)
     }
@@ -167,6 +176,19 @@ fn main() -> ExitCode {
             "output",
             "limit",
             "tz",
+            "folder",
+            "name",
+            "kind",
+            "tag",
+            "status",
+            "priority",
+            "parent",
+            "where",
+            "sort",
+            "due-before",
+            "due-after",
+            "scheduled-before",
+            "scheduled-after",
         ],
     );
     if args.has("version") || args.pos.first().map(String::as_str) == Some("version") {
@@ -213,7 +235,9 @@ fn main() -> ExitCode {
         "today" => list(&ctx, &args, 1),
         "week" => list(&ctx, &args, 7),
         "list" | "ls" => list(&ctx, &args, 7),
-        "tasks" => tasks(&ctx, args.has("all")),
+        "tasks" => tasks(&ctx, &args),
+        "folders" => folders(&ctx),
+        "query" => query(&ctx, &args, &rest.join(" ")),
         "search" => search(&ctx, &rest.join(" ")),
         "show" => show(&ctx, &rest.join(" ")),
         "free" => free(&ctx, &args),
@@ -242,7 +266,8 @@ fn main() -> ExitCode {
                 println!("Résolution : agenda call conflict_resolve '{{\"path\":\"…\",\"keep\":\"original\"}}' (ou dans l'application)");
             }
         }),
-        "add" => add(&ctx, &rest.join(" "), args.has("dry-run")),
+        "add" => add(&ctx, &rest.join(" "), args.get("folder"), args.has("dry-run")),
+        "mv" | "refile" => refile(&ctx, &rest.join(" "), &args),
         "done" | "undone" => resolve(&ctx, &rest.join(" "), Some("task")).and_then(|id| {
             call(&ctx, "task_done", &Json::obj().set("id", id.as_str()).set("done", cmd == "done")).map(|v| {
                 if ctx.json {
@@ -430,8 +455,19 @@ fn print_task(t: &Json) {
     println!("{line}   {}", t.get("id").str_or(""));
 }
 
-fn tasks(ctx: &Ctx, all: bool) -> Result<(), String> {
-    let v = call(ctx, "tasks", &Json::obj().set("include_done", all))?;
+fn tasks(ctx: &Ctx, args: &Args) -> Result<(), String> {
+    let mut p = Json::obj().set("include_done", args.has("all"));
+    if args.has("no-deferred") {
+        p.insert("include_deferred", false);
+    }
+    for (flag, key) in
+        [("folder", "folder"), ("calendar", "calendar"), ("tag", "tag"), ("status", "status"), ("parent", "parent")]
+    {
+        if let Some(v) = args.get(flag) {
+            p.insert(key, v);
+        }
+    }
+    let v = call(ctx, "tasks", &p)?;
     if ctx.json {
         println!("{}", v.to_pretty());
     } else if v.as_arr().is_empty() {
@@ -439,6 +475,123 @@ fn tasks(ctx: &Ctx, all: bool) -> Result<(), String> {
     } else {
         for t in v.as_arr() {
             print_task(t);
+        }
+    }
+    Ok(())
+}
+
+fn folders(ctx: &Ctx) -> Result<(), String> {
+    let v = call(ctx, "folders", &Json::obj())?;
+    if ctx.json {
+        println!("{}", v.to_pretty());
+    } else {
+        for f in v.as_arr() {
+            let path = f.get("path").str_or("");
+            let count = f.get("count").as_i64().unwrap_or(0);
+            let open = f.get("open_tasks").as_i64().unwrap_or(0);
+            if open > 0 {
+                println!("  {path:<32}  {count} élément(s), {open} tâche(s) ouverte(s)");
+            } else {
+                println!("  {path:<32}  {count} élément(s)");
+            }
+        }
+    }
+    Ok(())
+}
+
+fn query(ctx: &Ctx, args: &Args, text: &str) -> Result<(), String> {
+    let mut p = Json::obj();
+    for (flag, key) in [
+        ("kind", "kind"),
+        ("folder", "folder"),
+        ("parent", "parent"),
+        ("sort", "sort"),
+        ("due-before", "due_before"),
+        ("due-after", "due_after"),
+        ("scheduled-before", "scheduled_before"),
+        ("scheduled-after", "scheduled_after"),
+    ] {
+        if let Some(v) = args.get(flag) {
+            p.insert(key, v);
+        }
+    }
+    for (flag, key) in [("calendar", "calendars"), ("tag", "tags"), ("status", "status"), ("priority", "priority")] {
+        let vals = args.get_all(flag);
+        if !vals.is_empty() {
+            p.insert(key, vals.into_iter().map(str::to_string).collect::<Vec<_>>());
+        }
+    }
+    if args.has("has-url") {
+        p.insert("has_url", true);
+    }
+    if args.has("actionable") {
+        p.insert("actionable", true);
+    }
+    if args.has("no-deferred") {
+        p.insert("include_deferred", false);
+    }
+    if let Some(l) = args.get("limit").and_then(|l| l.parse::<i64>().ok()) {
+        p.insert("limit", l);
+    }
+    let wheres = args.get_all("where");
+    if !wheres.is_empty() {
+        let mut w = Json::obj();
+        for pair in wheres {
+            let (k, v) = pair.split_once('=').ok_or_else(|| format!("--where attend CHAMP=VALEUR : {pair}"))?;
+            if v.is_empty() {
+                w.insert(k, Json::Null);
+            } else {
+                w.insert(k, v);
+            }
+        }
+        p.insert("where", w);
+    }
+    if !text.trim().is_empty() {
+        p.insert("q", text.trim());
+    }
+    let v = call(ctx, "query", &p)?;
+    if ctx.json {
+        println!("{}", v.to_pretty());
+    } else if v.as_arr().is_empty() {
+        println!("Aucun résultat.");
+    } else {
+        for item in v.as_arr() {
+            if item.get("kind").as_str() == Some("task") {
+                print_task(item);
+            } else {
+                let mut line = format!("  • {:<16}  {}", item.get("start").str_or(""), item.get("title").str_or(""));
+                if let Some(u) = item.get("url").as_str() {
+                    line.push_str(&format!("  <{u}>"));
+                }
+                println!("{line}   {}", item.get("id").str_or(""));
+            }
+        }
+    }
+    Ok(())
+}
+
+fn refile(ctx: &Ctx, q: &str, args: &Args) -> Result<(), String> {
+    let id = resolve(ctx, q, None)?;
+    let mut p = Json::obj().set("id", id.as_str());
+    if let Some(f) = args.get("folder") {
+        p.insert("folder", f);
+    }
+    if let Some(n) = args.get("name") {
+        p.insert("name", n);
+    }
+    if args.has("no-refs") {
+        p.insert("update_refs", false);
+    }
+    let v = call(ctx, "refile", &p)?;
+    if ctx.json {
+        println!("{}", v.to_pretty());
+    } else {
+        let new_id = v.get("id").str_or("");
+        let refs = v.get("updated_refs").as_i64().unwrap_or(0);
+        if refs > 0 {
+            println!("✓ {id} → {new_id} ({refs} référence(s) mise(s) à jour)");
+        } else {
+            println!("✓ {id} → {new_id}");
         }
     }
     Ok(())
@@ -507,7 +660,7 @@ fn free(ctx: &Ctx, args: &Args) -> Result<(), String> {
     Ok(())
 }
 
-fn add(ctx: &Ctx, text: &str, dry: bool) -> Result<(), String> {
+fn add(ctx: &Ctx, text: &str, folder: Option<&str>, dry: bool) -> Result<(), String> {
     if text.trim().is_empty() {
         return Err("texte manquant : agenda add \"Dentiste vendredi 14h-15h\"".into());
     }
@@ -521,7 +674,11 @@ fn add(ctx: &Ctx, text: &str, dry: bool) -> Result<(), String> {
         }
         return Ok(());
     }
-    let v = call(ctx, "add", &Json::obj().set("text", text))?;
+    let mut p = Json::obj().set("text", text);
+    if let Some(f) = folder {
+        p.insert("folder", f);
+    }
+    let v = call(ctx, "add", &p)?;
     if ctx.json {
         println!("{}", v.to_pretty());
     } else {
@@ -538,7 +695,7 @@ fn set(ctx: &Ctx, rest: &[String]) -> Result<(), String> {
         let (k, v) = p.split_once('=').unwrap_or((p, ""));
         let val = if v.is_empty() {
             Json::Null
-        } else if matches!(k, "tags" | "alarm" | "except") && v != "none" {
+        } else if matches!(k, "tags" | "alarm" | "except" | "links") && v != "none" {
             Json::from(v.split(',').map(|x| x.trim().to_string()).collect::<Vec<_>>())
         } else {
             Json::from(v)

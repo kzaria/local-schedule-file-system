@@ -10,21 +10,26 @@ passer par l'application. L'application n'est qu'une vue sur ces fichiers.
 agenda/
 ├── AGENDA.md                    ce fichier
 ├── calendars/<nom>.md           un calendrier : couleur, rappel par défaut, abonnement
-├── events/AAAA-MM/<fichier>.md  un événement (AAAA-MM = mois de création, indicatif)
-├── tasks/<fichier>.md           une tâche
+├── events/<dossier>/<fichier>.md   un événement (par défaut AAAA-MM, ou sous-dossiers libres)
+├── tasks/<dossier>/<fichier>.md    une tâche (racine ou sous-dossiers libres : cours/maths/…)
 ├── .cache/subscriptions/*.ics   copies des abonnements iCalendar (régénérables)
 └── .trash/                      éléments supprimés (jamais effacés définitivement)
 ```
 
-- Un fichier = un élément. Le nom de fichier est libre (lettres, chiffres, `-`).
-  L'identifiant d'un élément est son chemin relatif, par exemple
-  `events/2026-10/dentiste.md`.
-- Le dossier `AAAA-MM` n'est qu'un rangement : déplacer un événement à une autre
-  date **ne renomme pas** son fichier.
+- Un fichier = un élément. Le nom de fichier est libre (lettres, chiffres, `-`), et
+  les **sous-dossiers** sous `events/` et `tasks/` sont libres et récursifs (ex.
+  `tasks/cours/maths/dm3.md` ou `events/projets/demo.md`).
+- L'identifiant d'un élément est son chemin relatif.
+- Le dossier `AAAA-MM` n'est qu'un rangement par défaut : déplacer un événement à une
+  autre date **ne renomme pas** son fichier. Pour déplacer/renommer dans un autre
+  sous-dossier tout en gardant les liens intacts, utilisez `refile` / `agenda mv`.
 - Chaque fichier commence par un en-tête YAML entre deux lignes `---`, suivi d'un
   corps Markdown libre (notes, description, liste de sous-tâches…).
-- **Les champs inconnus sont conservés** tels quels : vous pouvez ajouter vos propres
-  champs (`projet: thèse`, `lien: …`), l'application ne les effacera jamais.
+- **Briques composables** : il n'y a pas de type imposé (« projet », « habitude »,
+  « kanban »…). Vous composez votre propre système en superposant librement les
+  briques élémentaires : sous-dossiers, calendriers, tags, `url`, `parent`, `links`,
+  échéances (`due`, `scheduled`, `defer`, `estimate`) et **champs YAML libres**
+  (conservés tels quels et interrogeables par `query` + `where`).
 - Encodage UTF-8, fins de ligne `\n`.
 
 ## Dates et heures
@@ -62,6 +67,9 @@ Apporter la carte vitale.
 | `end`      | non | fin. Journée entière : **dernier jour inclus** (défaut : `start`). Avec heure : fin exclusive (défaut : `start` + 1 h). `duration: 1h30` est accepté à la place |
 | `calendar` | non | nom d'un fichier de `calendars/` (sans `.md`) |
 | `location` | non | lieu |
+| `url`      | non | URL principale (visio, lien web, `mailto:`, `file://`…) ; exportée en `URL:` iCalendar |
+| `parent`   | non | identifiant d'un élément parent (projet, jalon…) ; exporté en `RELATED-TO:` |
+| `links`    | non | liste d'autres références (identifiants d'éléments, fichiers locaux ou URLs) |
 | `tags`     | non | liste de mots-clés : `[a, b]` |
 | `repeat`   | non | règle de répétition iCalendar (RRULE), par ex. `FREQ=WEEKLY;BYDAY=TU` |
 | `except`   | non | occurrences supprimées d'une répétition : `[2026-10-06, 2026-10-13 18:30]` |
@@ -105,8 +113,14 @@ tags: [cours]
 |------------|-------------|
 | `title`    | titre (obligatoire) |
 | `status`   | `todo` (défaut), `doing`, `waiting`, `done`, `cancelled` |
-| `due`      | échéance : date ou date + heure |
+| `due`      | échéance ferme : date ou date + heure |
+| `scheduled`| date/heure prévue pour y travailler (distincte de `due`) ; exportée en `DTSTART` iCalendar |
+| `defer`    | date/heure avant laquelle la tâche reste masquée des vues actionnables et de `brief` |
+| `estimate` | durée estimée (`30m`, `1h30`) ; exportée en `DURATION` iCalendar |
 | `priority` | `high`, `medium`, `low` (défaut : aucune) |
+| `url`      | URL principale (sujet, doc, ticket, mail…) |
+| `parent`   | identifiant d'un élément parent (pour créer projets, jalons, sous-tâches) |
+| `links`    | liste de liens vers d'autres éléments, fichiers locaux ou URLs |
 | `done_at`  | date + heure de fin (écrite automatiquement) |
 | `repeat`   | RRULE : terminer la tâche la reporte à l'échéance suivante |
 | `calendar`, `tags`, `alarm` | comme pour les événements (`alarm` porte sur `due`) |

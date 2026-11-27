@@ -6,9 +6,9 @@ du temps **sans clé API cloud, sans OAuth et sans risque de casser vos données
 
 ## Trois façons de brancher un agent
 
-1. **Serveur MCP natif (`agenda mcp`) — recommandé** : 17 outils JSON-RPC 2.0 sur
+1. **Serveur MCP natif (`agenda mcp`) — recommandé** : 21 outils JSON-RPC 2.0 sur
    `stdio`, aucun réseau requis, un seul binaire statique (`~1,6 Mo`).
-2. **CLI avec `--json`** : `agenda --json brief|list|search|free|add|done|call …`
+2. **CLI avec `--json`** : `agenda --json brief|list|query|folders|search|free|add|mv|done|call …`
    (pour tout agent qui dispose d'un terminal).
 3. **Fichiers Markdown directs** : le format complet est copié à la racine du
    dossier dans [`AGENDA.md`](AGENDA.md). L'agent peut lire/écrire les `.md`
@@ -74,26 +74,39 @@ mcp_servers:
 
 ---
 
-## Les 17 outils MCP exposés
+## Les 21 outils MCP exposés
 
 | Outil | Rôle |
 |---|---|
-| `agenda_brief` | Résumé compact (~500 tokens) : aujourd'hui, 7 jours, tâches en retard/à venir, conflits |
-| `agenda_list` | Occurrences développées (répétitions RRULE) + tâches à échéance sur une période |
+| `agenda_brief` | Résumé compact (~500 tokens) : aujourd'hui, 7 jours, tâches en retard/à venir/planifiées aujourd'hui (tâches `defer` masquées), conflits |
+| `agenda_list` | Occurrences développées (répétitions RRULE) + tâches à échéance ou planifiées sur une période |
+| `agenda_query` | **Brique de requête composable** : croise `kind`, `folder`, `calendars`, `tags`, `status`, `priority`, `parent`, `has_url`, `due_*`, `scheduled_*`, `actionable`, recherche `q` et champs YAML libres (`where`) |
+| `agenda_folders` | Arborescence complète des sous-dossiers sous `events/` et `tasks/` avec compteurs |
 | `agenda_free` | Créneaux libres entre deux dates dans une plage horaire (`min_minutes`, `day_start`, `day_end`) |
-| `agenda_search` | Recherche plein texte insensible aux accents |
+| `agenda_search` | Recherche plein texte insensible aux accents (titre, lieu, URL, dossier, tags, liens, notes) |
 | `agenda_calendars` | Liste des calendriers (noms, couleurs, rappels par défaut, abonnements) |
-| `agenda_tasks` | Liste des tâches (filtrables par statut ou toutes) |
-| `agenda_get` | Un élément complet (champs, corps Markdown, révision `rev`) |
-| `agenda_add` | Création en français naturel (« Dentiste vendredi 14h-15h @Cabinet #santé ») |
-| `agenda_add_event` | Création d'événement avec champs explicites |
-| `agenda_add_task` | Création de tâche avec champs explicites (`due`, `status`, `priority`, `calendar`, `repeat`, `alarm`) |
+| `agenda_tasks` | Liste des tâches (filtrables par `status`, `folder`, `calendar`, `tag`, `parent`, `include_deferred`) |
+| `agenda_get` | Un élément complet (champs, corps Markdown, champs libres `extra`, révision `rev`) |
+| `agenda_add` | Création en français naturel avec extraction automatique des URLs (« Visio vendredi 14h https://meet.example.org/a #projet ») + `folder` optionnel |
+| `agenda_add_event` | Création d'événement avec champs explicites (`folder`, `url`, `parent`, `links`, `extra`…) |
+| `agenda_add_task` | Création de tâche avec champs explicites (`due`, `scheduled`, `defer`, `estimate`, `folder`, `url`, `parent`, `links`, `extra`…) |
 | `agenda_update` | Modification partielle avec fusion à trois voies (`null` supprime un champ) |
 | `agenda_move` | Déplacer/redimensionner un événement ou une seule occurrence (`scope: "one" \| "all"`) |
+| `agenda_refile` | Déplacer/renommer un fichier dans un autre sous-dossier et mettre à jour automatiquement `parent`/`links` (annulable en 1 `agenda_undo`) |
+| `agenda_batch` | Exécuter un lot d'opérations d'écriture atomiquement : 1 seul `agenda_undo`, rollback complet si une étape échoue, chaînage d'IDs par `"$0"`, `"$1"`… |
 | `agenda_complete_task` | Terminer ou rouvrir une tâche (fait avancer les tâches répétées) |
 | `agenda_delete` | Déplacer vers `.trash/`, ou supprimer une seule occurrence (`occurrence`) |
 | `agenda_conflicts` | Lister les conflits Syncthing ou de fusion champ par champ |
 | `agenda_undo` / `agenda_redo` | Annuler ou rétablir la dernière opération |
+
+## Composer son propre système (briques élémentaires)
+
+Agenda n'impose ni « projets », ni « sprints », ni « GTD », ni « Kanban » en dur. Un agent ou un humain compose son système en empilant les mêmes primitives :
+
+- **Projets & sous-tâches** : `folder: "projets/app"` + `parent: "tasks/projets/app/jalon.md"` + `agenda_batch` avec `"parent": "$0"` → un appel crée tout l'arbre atomiquement.
+- **GTD / Tickler / Time-blocking** : `defer` masque une tâche avant sa date de démarrage, `scheduled` fixe le jour où y travailler, `due` porte la date limite ferme, `estimate` donne l'effort → `agenda_query` avec `actionable: true`.
+- **Workflow scolaire / Kanban / CRM** : ajoutez n'importe quel champ YAML libre (`matiere: maths`, `coef: 3`, `etape: revue`) et interrogez via `agenda_query` avec `where: {"matiere": "maths", "coef": "3"}`.
+- **Réorganisation sans casser les liens** : `agenda_refile` déplace un fichier dans un autre sous-dossier et réécrit automatiquement tous les `parent` et `links` qui pointaient dessus.
 
 ## Garde-fous pour les agents
 

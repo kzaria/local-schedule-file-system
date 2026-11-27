@@ -17,6 +17,22 @@ pub struct EventExtra {
     pub except: Box<[When]>,
     pub tz: Option<Arc<str>>,
     pub uid: Option<Box<str>>,
+    pub url: Option<Box<str>>,
+    pub parent: Option<Arc<str>>,
+    pub links: Box<[Box<str>]>,
+}
+
+/// Champs optionnels d'une tâche, alloués uniquement si au moins un est présent.
+#[derive(Clone, Debug, Default)]
+pub struct TaskExtra {
+    pub done_at: Option<Box<str>>,
+    pub repeat: Option<Box<RRule>>,
+    pub url: Option<Box<str>>,
+    pub parent: Option<Arc<str>>,
+    pub links: Box<[Box<str>]>,
+    pub scheduled: Option<When>,
+    pub defer: Option<When>,
+    pub estimate: Option<i64>,
 }
 
 #[derive(Clone, Debug)]
@@ -47,10 +63,9 @@ pub struct Task {
     pub priority: Option<&'static str>,
     pub calendar: Option<Arc<str>>,
     pub tags: Arc<[Arc<str>]>,
-    pub done_at: Option<Box<str>>,
-    pub repeat: Option<Box<RRule>>,
     pub alarm: Option<Arc<[i64]>>,
     pub body: Box<str>,
+    pub extra: Option<Box<TaskExtra>>,
 }
 
 #[derive(Clone, Debug)]
@@ -123,11 +138,73 @@ fn build_extra(
     except: Vec<When>,
     tz: Option<Arc<str>>,
     uid: Option<Box<str>>,
+    url: Option<Box<str>>,
+    parent: Option<Arc<str>>,
+    links: Vec<Box<str>>,
 ) -> Option<Box<EventExtra>> {
-    if duration.is_none() && except.is_empty() && tz.is_none() && uid.is_none() {
+    if duration.is_none()
+        && except.is_empty()
+        && tz.is_none()
+        && uid.is_none()
+        && url.is_none()
+        && parent.is_none()
+        && links.is_empty()
+    {
         None
     } else {
-        Some(Box::new(EventExtra { duration, except: except.into_boxed_slice(), tz, uid }))
+        Some(Box::new(EventExtra {
+            duration,
+            except: except.into_boxed_slice(),
+            tz,
+            uid,
+            url,
+            parent,
+            links: links.into_boxed_slice(),
+        }))
+    }
+}
+
+#[allow(clippy::too_many_arguments)]
+fn build_task_extra(
+    done_at: Option<Box<str>>,
+    repeat: Option<Box<RRule>>,
+    url: Option<Box<str>>,
+    parent: Option<Arc<str>>,
+    links: Vec<Box<str>>,
+    scheduled: Option<When>,
+    defer: Option<When>,
+    estimate: Option<i64>,
+) -> Option<Box<TaskExtra>> {
+    if done_at.is_none()
+        && repeat.is_none()
+        && url.is_none()
+        && parent.is_none()
+        && links.is_empty()
+        && scheduled.is_none()
+        && defer.is_none()
+        && estimate.is_none()
+    {
+        None
+    } else {
+        Some(Box::new(TaskExtra {
+            done_at,
+            repeat,
+            url,
+            parent,
+            links: links.into_boxed_slice(),
+            scheduled,
+            defer,
+            estimate,
+        }))
+    }
+}
+
+/// Extrait le dossier logique d'un identifiant (`tasks/cours/maths/dm.md` → `cours/maths`, `tasks/a.md` → `""`).
+pub fn folder_of_id(id: &str) -> &str {
+    let rest = id.strip_prefix("events/").or_else(|| id.strip_prefix("tasks/")).unwrap_or(id);
+    match rest.rsplit_once('/') {
+        Some((dir, _)) => dir,
+        None => "",
     }
 }
 
@@ -163,11 +240,17 @@ impl Event {
             Some(i) => i.tags(&raw_tags),
             None => Arc::from(raw_tags.into_iter().map(Arc::<str>::from).collect::<Vec<_>>()),
         };
-        let alarm = parse_alarms(&doc.get("alarm")).map(|a| match intern {
+        let alarm = parse_alarms(&doc.get("alarm")).map(|a| match intern.as_deref_mut() {
             Some(i) => i.alarms(a),
             None => Arc::from(a),
         });
         let uid = opt(doc, "uid").map(String::into_boxed_str);
+        let url = opt(doc, "url").map(String::into_boxed_str);
+        let parent = opt(doc, "parent").map(|p| match intern {
+            Some(i) => i.str(&p),
+            None => Arc::from(p),
+        });
+        let links: Vec<Box<str>> = doc.get("links").as_list().into_iter().map(String::into_boxed_str).collect();
         Ok(Event {
             id,
             title,
@@ -179,7 +262,7 @@ impl Event {
             repeat,
             alarm,
             body: doc.body.clone().into_boxed_str(),
-            extra: build_extra(duration, except, tz, uid),
+            extra: build_extra(duration, except, tz, uid, url, parent, links),
             status_code: parse_status_code(opt(doc, "status").as_deref()),
             readonly: false,
         })
@@ -259,7 +342,7 @@ impl Event {
             }
         };
         let alarm = if doc.raw("alarm").is_some() {
-            parse_alarms(&doc.value("alarm")).map(|a| match intern {
+            parse_alarms(&doc.value("alarm")).map(|a| match intern.as_deref_mut() {
                 Some(i) => i.alarms(a),
                 None => Arc::from(a),
             })
@@ -272,6 +355,25 @@ impl Event {
             .or_else(|| opt_fast(doc, "location").map(String::into_boxed_str));
         let uid =
             doc.plain_str("uid").map(Box::<str>::from).or_else(|| opt_fast(doc, "uid").map(String::into_boxed_str));
+        let url =
+            doc.plain_str("url").map(Box::<str>::from).or_else(|| opt_fast(doc, "url").map(String::into_boxed_str));
+        let parent = doc
+            .plain_str("parent")
+            .map(|p| match intern.as_deref_mut() {
+                Some(i) => i.str(p),
+                None => Arc::from(p),
+            })
+            .or_else(|| {
+                opt_fast(doc, "parent").map(|p| match intern {
+                    Some(i) => i.str(&p),
+                    None => Arc::from(p),
+                })
+            });
+        let links: Vec<Box<str>> = if doc.raw("links").is_some() {
+            doc.value("links").as_list().into_iter().map(String::into_boxed_str).collect()
+        } else {
+            Vec::new()
+        };
         let status_code = parse_status_code(doc.plain_str("status").or_else(|| doc.raw("status")));
         Ok(Event {
             id,
@@ -284,7 +386,7 @@ impl Event {
             repeat,
             alarm,
             body: Box::from(doc.body),
-            extra: build_extra(duration, except, tz, uid),
+            extra: build_extra(duration, except, tz, uid, url, parent, links),
             status_code,
             readonly: false,
         })
@@ -314,6 +416,22 @@ impl Event {
         self.extra.as_ref().and_then(|e| e.uid.as_deref())
     }
 
+    pub fn url(&self) -> Option<&str> {
+        self.extra.as_ref().and_then(|e| e.url.as_deref())
+    }
+
+    pub fn parent(&self) -> Option<&str> {
+        self.extra.as_ref().and_then(|e| e.parent.as_deref())
+    }
+
+    pub fn links(&self) -> &[Box<str>] {
+        self.extra.as_ref().map(|e| e.links.as_ref()).unwrap_or(&[])
+    }
+
+    pub fn folder(&self) -> &str {
+        folder_of_id(&self.id)
+    }
+
     pub fn all_day(&self) -> bool {
         self.start.is_date()
     }
@@ -339,7 +457,7 @@ impl Event {
 
     /// Score de recherche sans allocation de chaîne concaténée.
     pub fn search_score(&self, q: &crate::search::Query, buf: &mut String) -> u32 {
-        let mut fields: [&str; 12] = [""; 12];
+        let mut fields: [&str; 16] = [""; 16];
         let mut n = 0usize;
         if let Some(l) = self.location.as_deref() {
             fields[n] = l;
@@ -347,6 +465,15 @@ impl Event {
         }
         if let Some(c) = self.calendar.as_deref() {
             fields[n] = c;
+            n += 1;
+        }
+        if let Some(u) = self.url() {
+            fields[n] = u;
+            n += 1;
+        }
+        let folder = self.folder();
+        if !folder.is_empty() {
+            fields[n] = folder;
             n += 1;
         }
         for tg in self.tags.iter() {
@@ -359,18 +486,27 @@ impl Event {
             fields[n] = &self.body;
             n += 1;
         }
-        if self.tags.len() + 3 <= fields.len() {
+        if self.tags.len() + 5 <= fields.len() && self.links().is_empty() {
             q.score_with_buf(&self.title, &fields[..n], buf)
         } else {
-            let mut v: Vec<&str> = Vec::with_capacity(self.tags.len() + 3);
+            let mut v: Vec<&str> = Vec::with_capacity(self.tags.len() + self.links().len() + 5);
             if let Some(l) = self.location.as_deref() {
                 v.push(l);
             }
             if let Some(c) = self.calendar.as_deref() {
                 v.push(c);
             }
+            if let Some(u) = self.url() {
+                v.push(u);
+            }
+            if !folder.is_empty() {
+                v.push(folder);
+            }
             for tg in self.tags.iter() {
                 v.push(tg.as_ref());
+            }
+            for lk in self.links() {
+                v.push(lk.as_ref());
             }
             if !self.body.is_empty() {
                 v.push(&self.body);
@@ -400,6 +536,15 @@ impl Task {
             Some(s) => Some(When::parse(&s).ok_or_else(|| format!("due illisible : {s}"))?),
             None => None,
         };
+        let scheduled = match opt(doc, "scheduled") {
+            Some(s) => Some(When::parse(&s).ok_or_else(|| format!("scheduled illisible : {s}"))?),
+            None => None,
+        };
+        let defer = match opt(doc, "defer") {
+            Some(s) => Some(When::parse(&s).ok_or_else(|| format!("defer illisible : {s}"))?),
+            None => None,
+        };
+        let estimate = opt(doc, "estimate").and_then(|d| parse_duration(&d));
         let priority = opt(doc, "priority").map(|p| normalize_priority_static(&p));
         let calendar = opt(doc, "calendar").map(|c| match intern.as_deref_mut() {
             Some(i) => i.str(&c),
@@ -410,10 +555,21 @@ impl Task {
             Some(i) => i.tags(&raw_tags),
             None => Arc::from(raw_tags.into_iter().map(Arc::<str>::from).collect::<Vec<_>>()),
         };
-        let alarm = parse_alarms(&doc.get("alarm")).map(|a| match intern {
+        let alarm = parse_alarms(&doc.get("alarm")).map(|a| match intern.as_deref_mut() {
             Some(i) => i.alarms(a),
             None => Arc::from(a),
         });
+        let done_at = opt(doc, "done_at").map(String::into_boxed_str);
+        let repeat = match opt(doc, "repeat") {
+            Some(r) => Some(Box::new(RRule::parse(&r)?)),
+            None => None,
+        };
+        let url = opt(doc, "url").map(String::into_boxed_str);
+        let parent = opt(doc, "parent").map(|p| match intern {
+            Some(i) => i.str(&p),
+            None => Arc::from(p),
+        });
+        let links: Vec<Box<str>> = doc.get("links").as_list().into_iter().map(String::into_boxed_str).collect();
         Ok(Task {
             id,
             title: opt(doc, "title").unwrap_or_else(|| "(sans titre)".into()).into_boxed_str(),
@@ -422,13 +578,9 @@ impl Task {
             priority,
             calendar,
             tags,
-            done_at: opt(doc, "done_at").map(String::into_boxed_str),
-            repeat: match opt(doc, "repeat") {
-                Some(r) => Some(Box::new(RRule::parse(&r)?)),
-                None => None,
-            },
             alarm,
             body: doc.body.clone().into_boxed_str(),
+            extra: build_task_extra(done_at, repeat, url, parent, links, scheduled, defer, estimate),
         })
     }
 
@@ -442,6 +594,26 @@ impl Task {
                 None => None,
             }
         };
+        let scheduled = if let Some(s) = doc.plain_str("scheduled") {
+            Some(When::parse(s).ok_or_else(|| format!("scheduled illisible : {s}"))?)
+        } else {
+            match opt_fast(doc, "scheduled") {
+                Some(s) => Some(When::parse(&s).ok_or_else(|| format!("scheduled illisible : {s}"))?),
+                None => None,
+            }
+        };
+        let defer = if let Some(s) = doc.plain_str("defer") {
+            Some(When::parse(s).ok_or_else(|| format!("defer illisible : {s}"))?)
+        } else {
+            match opt_fast(doc, "defer") {
+                Some(s) => Some(When::parse(&s).ok_or_else(|| format!("defer illisible : {s}"))?),
+                None => None,
+            }
+        };
+        let estimate = doc
+            .plain_str("estimate")
+            .and_then(parse_duration)
+            .or_else(|| opt_fast(doc, "estimate").and_then(|d| parse_duration(&d)));
         let priority = doc
             .plain_str("priority")
             .map(normalize_priority_static)
@@ -471,7 +643,7 @@ impl Task {
             }
         };
         let alarm = if doc.raw("alarm").is_some() {
-            parse_alarms(&doc.value("alarm")).map(|a| match intern {
+            parse_alarms(&doc.value("alarm")).map(|a| match intern.as_deref_mut() {
                 Some(i) => i.alarms(a),
                 None => Arc::from(a),
             })
@@ -495,26 +667,117 @@ impl Task {
                 None => None,
             }
         };
-        Ok(Task { id, title, status, due, priority, calendar, tags, done_at, repeat, alarm, body: Box::from(doc.body) })
+        let url =
+            doc.plain_str("url").map(Box::<str>::from).or_else(|| opt_fast(doc, "url").map(String::into_boxed_str));
+        let parent = doc
+            .plain_str("parent")
+            .map(|p| match intern.as_deref_mut() {
+                Some(i) => i.str(p),
+                None => Arc::from(p),
+            })
+            .or_else(|| {
+                opt_fast(doc, "parent").map(|p| match intern {
+                    Some(i) => i.str(&p),
+                    None => Arc::from(p),
+                })
+            });
+        let links: Vec<Box<str>> = if doc.raw("links").is_some() {
+            doc.value("links").as_list().into_iter().map(String::into_boxed_str).collect()
+        } else {
+            Vec::new()
+        };
+        Ok(Task {
+            id,
+            title,
+            status,
+            due,
+            priority,
+            calendar,
+            tags,
+            alarm,
+            body: Box::from(doc.body),
+            extra: build_task_extra(done_at, repeat, url, parent, links, scheduled, defer, estimate),
+        })
     }
 
     pub fn is_open(&self) -> bool {
         matches!(self.status, "todo" | "doing" | "waiting")
     }
 
-    pub fn due_date(&self) -> Option<Date> {
-        self.due.map(|w| match w {
+    pub fn done_at(&self) -> Option<&str> {
+        self.extra.as_ref().and_then(|e| e.done_at.as_deref())
+    }
+
+    pub fn repeat(&self) -> Option<&RRule> {
+        self.extra.as_ref().and_then(|e| e.repeat.as_deref())
+    }
+
+    pub fn url(&self) -> Option<&str> {
+        self.extra.as_ref().and_then(|e| e.url.as_deref())
+    }
+
+    pub fn parent(&self) -> Option<&str> {
+        self.extra.as_ref().and_then(|e| e.parent.as_deref())
+    }
+
+    pub fn links(&self) -> &[Box<str>] {
+        self.extra.as_ref().map(|e| e.links.as_ref()).unwrap_or(&[])
+    }
+
+    pub fn scheduled(&self) -> Option<When> {
+        self.extra.as_ref().and_then(|e| e.scheduled)
+    }
+
+    pub fn defer(&self) -> Option<When> {
+        self.extra.as_ref().and_then(|e| e.defer)
+    }
+
+    pub fn estimate(&self) -> Option<i64> {
+        self.extra.as_ref().and_then(|e| e.estimate)
+    }
+
+    pub fn folder(&self) -> &str {
+        folder_of_id(&self.id)
+    }
+
+    fn when_date(w: When) -> Date {
+        match w {
             When::Date(d) => d,
             When::Local(dt) => dt.date,
             When::Utc(t) => DateTime::from_secs(t).date,
-        })
+        }
+    }
+
+    pub fn due_date(&self) -> Option<Date> {
+        self.due.map(Self::when_date)
+    }
+
+    pub fn scheduled_date(&self) -> Option<Date> {
+        self.scheduled().map(Self::when_date)
+    }
+
+    pub fn defer_date(&self) -> Option<Date> {
+        self.defer().map(Self::when_date)
+    }
+
+    pub fn is_deferred(&self, today: Date) -> bool {
+        self.defer_date().map(|d| d > today).unwrap_or(false)
     }
 
     pub fn search_score(&self, q: &crate::search::Query, buf: &mut String) -> u32 {
-        let mut fields: [&str; 12] = [""; 12];
+        let mut fields: [&str; 16] = [""; 16];
         let mut n = 0usize;
         if let Some(c) = self.calendar.as_deref() {
             fields[n] = c;
+            n += 1;
+        }
+        if let Some(u) = self.url() {
+            fields[n] = u;
+            n += 1;
+        }
+        let folder = self.folder();
+        if !folder.is_empty() {
+            fields[n] = folder;
             n += 1;
         }
         for tg in self.tags.iter() {
@@ -527,15 +790,24 @@ impl Task {
             fields[n] = &self.body;
             n += 1;
         }
-        if self.tags.len() + 2 <= fields.len() {
+        if self.tags.len() + 4 <= fields.len() && self.links().is_empty() {
             q.score_with_buf(&self.title, &fields[..n], buf)
         } else {
-            let mut v: Vec<&str> = Vec::with_capacity(self.tags.len() + 2);
+            let mut v: Vec<&str> = Vec::with_capacity(self.tags.len() + self.links().len() + 4);
             if let Some(c) = self.calendar.as_deref() {
                 v.push(c);
             }
+            if let Some(u) = self.url() {
+                v.push(u);
+            }
+            if !folder.is_empty() {
+                v.push(folder);
+            }
             for tg in self.tags.iter() {
                 v.push(tg.as_ref());
+            }
+            for lk in self.links() {
+                v.push(lk.as_ref());
             }
             if !self.body.is_empty() {
                 v.push(&self.body);
@@ -545,21 +817,31 @@ impl Task {
     }
 
     pub fn to_json(&self, local: &Tz) -> Json {
-        let due = self.due.map(|w| match w {
+        let fmt_when = |w: When| match w {
             When::Utc(t) => local.to_local(t).to_string(),
             o => o.to_file_string(),
-        });
+        };
+        let due = self.due.map(fmt_when);
+        let scheduled = self.scheduled().map(fmt_when);
+        let defer = self.defer().map(fmt_when);
         Json::obj()
             .set("id", self.id.as_ref())
             .set("kind", "task")
+            .set("folder", self.folder())
             .set("title", self.title.as_ref())
             .set("status", self.status)
             .set("due", due)
+            .set("scheduled", scheduled)
+            .set("defer", defer)
+            .set("estimate", self.estimate().map(crate::date::format_duration))
             .set("priority", self.priority)
             .set("calendar", self.calendar.as_deref())
             .set("tags", self.tags.iter().map(|t| Json::from(t.as_ref())).collect::<Vec<_>>())
-            .set("done_at", self.done_at.as_deref())
-            .set("repeat", self.repeat.as_ref().map(|r| r.to_rule_string()))
+            .set("url", self.url())
+            .set("parent", self.parent())
+            .set("links", self.links().iter().map(|l| Json::from(l.as_ref())).collect::<Vec<_>>())
+            .set("done_at", self.done_at())
+            .set("repeat", self.repeat().map(|r| r.to_rule_string()))
             .set("body", self.body.as_ref())
     }
 }
@@ -665,6 +947,34 @@ mod tests {
         assert_eq!(t.status, "done");
         assert_eq!(t.priority, Some("high"));
         assert_eq!(t.due_date(), Date::new(2026, 9, 25));
+    }
+
+    #[test]
+    fn briques_composables_modele() {
+        let raw = "---\ntitle: Soutenance\nstart: 2026-10-15 10:00\nurl: \"https://meet.example.org/soutenance\"\nparent: tasks/projets/memoire.md\nlinks: [notes/slides.md, \"https://example.org/sujet\"]\n---\n";
+        let e1 = Event::from_doc("events/projets/soutenance.md", &Doc::parse(raw)).unwrap();
+        let e2 =
+            Event::from_fast(Arc::from("events/projets/soutenance.md"), &FastDoc::parse(raw).unwrap(), None).unwrap();
+        for e in [&e1, &e2] {
+            assert_eq!(e.url(), Some("https://meet.example.org/soutenance"));
+            assert_eq!(e.parent(), Some("tasks/projets/memoire.md"));
+            assert_eq!(e.links().len(), 2);
+            assert_eq!(e.folder(), "projets");
+        }
+        let raw_t = "---\ntitle: Exercices maths\nstatus: todo\ndue: 2026-10-20\nscheduled: 2026-10-18 14:00\ndefer: 2026-10-16\nestimate: 1h30\nurl: \"https://ent.example.org/dm3\"\nparent: tasks/cours/maths/chapitre4.md\nlinks: [notes/cours4.md]\n---\n";
+        let t1 = Task::from_doc("tasks/cours/maths/dm3.md", &Doc::parse(raw_t)).unwrap();
+        let t2 = Task::from_fast(Arc::from("tasks/cours/maths/dm3.md"), &FastDoc::parse(raw_t).unwrap(), None).unwrap();
+        for t in [&t1, &t2] {
+            assert_eq!(t.url(), Some("https://ent.example.org/dm3"));
+            assert_eq!(t.parent(), Some("tasks/cours/maths/chapitre4.md"));
+            assert_eq!(t.links().len(), 1);
+            assert_eq!(t.scheduled_date(), Date::new(2026, 10, 18));
+            assert_eq!(t.defer_date(), Date::new(2026, 10, 16));
+            assert_eq!(t.estimate(), Some(5400));
+            assert_eq!(t.folder(), "cours/maths");
+            assert!(t.is_deferred(Date::new(2026, 10, 15).unwrap()));
+            assert!(!t.is_deferred(Date::new(2026, 10, 16).unwrap()));
+        }
     }
 
     #[test]

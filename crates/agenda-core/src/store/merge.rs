@@ -1,6 +1,6 @@
 //! Validation de champs, fusion à trois voies et résolution des conflits Syncthing / Agenda.
 
-use super::io::{check_id, conflict_original, rev_of};
+use super::io::{check_id, conflict_original, rev_of, validate_uri};
 use super::{ts_compact, Op, Store};
 use crate::date::When;
 use crate::json::Json;
@@ -46,7 +46,7 @@ pub fn set_field(doc: &mut Doc, k: &str, v: &Json) -> Result<(), String> {
             }
             doc.body = b;
         }
-        "start" | "end" | "due" | "done_at" => {
+        "start" | "end" | "due" | "done_at" | "scheduled" | "defer" => {
             let s = v.as_str().ok_or_else(|| format!("{k} : texte attendu"))?;
             if s.trim().is_empty() {
                 doc.remove(k);
@@ -79,13 +79,53 @@ pub fn set_field(doc: &mut Doc, k: &str, v: &Json) -> Result<(), String> {
                 doc.set_str(k, &normalize_priority(s));
             }
         }
-        "duration" => {
+        "duration" | "estimate" => {
+            if let Some(s) = v.as_str() {
+                if s.trim().is_empty() {
+                    doc.remove(k);
+                    return Ok(());
+                }
+            }
             let s = match v {
                 Json::Num(n) => format!("{}m", *n as i64),
                 _ => v.as_str().unwrap_or_default().to_string(),
             };
-            let d = crate::date::parse_duration(&s).ok_or("duration illisible")?;
+            let d = crate::date::parse_duration(&s).ok_or_else(|| format!("{k} illisible"))?;
             doc.set_plain(k, &crate::date::format_duration(d));
+        }
+        "url" => {
+            let s = v.as_str().ok_or("url : texte attendu")?;
+            let clean = validate_uri(s)?;
+            if clean.is_empty() {
+                doc.remove(k);
+            } else {
+                doc.set_str(k, &clean);
+            }
+        }
+        "parent" => {
+            let s = v.as_str().ok_or("parent : texte attendu")?.trim();
+            if s.is_empty() {
+                doc.remove(k);
+            } else if s.starts_with('/') || s.contains("..") || s.contains(['\\', '\0', '\n', '\r']) {
+                return Err(format!("parent invalide : {s}"));
+            } else {
+                doc.set_str(k, s);
+            }
+        }
+        "links" => {
+            let raw = v.str_list().ok_or("links : liste attendue")?;
+            let mut items = Vec::new();
+            for item in raw {
+                let clean = validate_uri(&item)?;
+                if !clean.is_empty() && !items.contains(&clean) {
+                    items.push(clean);
+                }
+            }
+            if items.is_empty() {
+                doc.remove(k);
+            } else {
+                doc.set_list(k, &items);
+            }
         }
         "alarm" => match v {
             Json::Str(s) if matches!(s.trim().to_lowercase().as_str(), "none" | "aucun" | "non") => {
@@ -170,6 +210,9 @@ impl Store {
         for (k, v) in patch.as_obj() {
             if matches!(k.as_ref(), "id" | "rev" | "kind") {
                 continue;
+            }
+            if k == "folder" {
+                return Err("utilisez « refile » pour déplacer un fichier dans un autre dossier".into());
             }
             let mut probe = base.clone();
             set_field(&mut probe, k, v)?;

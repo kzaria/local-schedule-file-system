@@ -31,12 +31,48 @@ struct Found {
     until: Option<Date>,
     count: Option<u32>,
     location: Option<String>,
+    url: Option<String>,
+    links: Vec<String>,
     tags: Vec<String>,
     priority: Option<&'static str>,
     calendar: Option<String>,
     alarm: Vec<i64>,
     kind: Option<&'static str>,
     moment: Option<DateTime>,
+}
+
+/// Extrait une URL propre d'un mot (`https://…`, `http://…`, `webcal://…`, `mailto:…`),
+/// en retirant la ponctuation finale sans casser les parenthèses équilibrées (ex. Wikipédia).
+fn extract_url(raw: &str) -> Option<String> {
+    let mut s = raw.trim_start_matches(['(', '<', '[', '"', '\'', '«']);
+    let low = s.to_ascii_lowercase();
+    let ok = low.starts_with("https://")
+        || low.starts_with("http://")
+        || low.starts_with("webcal://")
+        || (low.starts_with("mailto:") && s.len() > 9 && s.contains('@'));
+    if !ok {
+        return None;
+    }
+    while let Some(last) = s.chars().last() {
+        let drop = match last {
+            ',' | '.' | ';' | ':' | '!' | '?' | '>' | '"' | '\'' | '»' => true,
+            ')' => s.matches(')').count() > s.matches('(').count(),
+            ']' => s.matches(']').count() > s.matches('[').count(),
+            _ => false,
+        };
+        if drop {
+            s = &s[..s.len() - last.len_utf8()];
+        } else {
+            break;
+        }
+    }
+    // doit contenir un hôte non vide après "://"
+    if let Some(after) = s.split_once("://").map(|(_, r)| r) {
+        if after.is_empty() || after.starts_with('/') {
+            return None;
+        }
+    }
+    Some(s.to_string())
 }
 
 const WEEKDAYS: [&str; 7] = ["lundi", "mardi", "mercredi", "jeudi", "vendredi", "samedi", "dimanche"];
@@ -488,10 +524,21 @@ impl P<'_> {
 
     fn run(&mut self) {
         let n = self.t.len();
-        // 1. marqueurs explicites : @lieu, #tag, !priorité, +calendrier
+        // 1. marqueurs explicites : URL, @lieu, #tag, !priorité, +calendrier
         let mut i = 0;
         while i < n {
             let o = self.t[i].orig.clone();
+            if let Some(url) = extract_url(&o) {
+                if self.x.url.is_none() {
+                    self.x.url = Some(url);
+                } else if self.x.url.as_deref() != Some(url.as_str()) && !self.x.links.contains(&url) {
+                    self.x.links.push(url);
+                }
+                self.mark(i, 1);
+                self.eat_before(i, &["sur", "via", "lien", "url"]);
+                i += 1;
+                continue;
+            }
             if let Some(rest) = o.strip_prefix('@').filter(|r| !r.is_empty()) {
                 let mut loc = rest.to_string();
                 let mut k = 1;
@@ -924,6 +971,14 @@ pub fn parse(text: &str, now: DateTime) -> Json {
         j.insert("location", l.as_str());
         summary.push(format!("@{l}"));
     }
+    if let Some(u) = &x.url {
+        j.insert("url", u.as_str());
+        let short = u.split_once("://").map(|(_, r)| r.split('/').next().unwrap_or(r)).unwrap_or(u.as_str());
+        summary.push(short.to_string());
+    }
+    if !x.links.is_empty() {
+        j.insert("links", x.links.clone());
+    }
     if !x.tags.is_empty() {
         summary.push(x.tags.iter().map(|t| format!("#{t}")).collect::<Vec<_>>().join(" "));
         j.insert("tags", x.tags.clone());
@@ -1050,5 +1105,28 @@ mod tests {
         assert_eq!(f(&p("Appeler Sam"), "due"), None);
         assert_eq!(f(&p("Voyage en mars"), "due"), None);
         assert_eq!(f(&p("Voyage 12 mars"), "due"), Some("2027-03-12"));
+    }
+
+    #[test]
+    fn urls_dans_langage_naturel() {
+        // une URL contenant des dates ou des heures ne doit pas être interprétée comme date
+        let j = p("Visio équipe vendredi 14h-15h https://meet.example.org/2026-12/room-10:30, #projet");
+        assert_eq!(j.get("kind").as_str(), Some("event"));
+        assert_eq!(f(&j, "title"), Some("Visio équipe"));
+        assert_eq!(f(&j, "start"), Some("2026-09-25 14:00"));
+        assert_eq!(f(&j, "end"), Some("2026-09-25 15:00"));
+        assert_eq!(f(&j, "url"), Some("https://meet.example.org/2026-12/room-10:30"));
+        assert!(j.get("summary").as_str().unwrap().contains("meet.example.org"));
+
+        // parenthèses équilibrées (Wikipédia) et plusieurs URLs → url + links
+        let j = p("Lire (https://fr.wikipedia.org/wiki/Rust_(langage)) et https://doc.rust-lang.org/ demain");
+        assert_eq!(f(&j, "url"), Some("https://fr.wikipedia.org/wiki/Rust_(langage)"));
+        assert_eq!(j.get("fields").get("links").str_list().unwrap(), ["https://doc.rust-lang.org/"]);
+        assert_eq!(f(&j, "due"), Some("2026-09-25"));
+
+        // mailto reconnu
+        let j = p("Répondre mailto:prof@example.org demain !haute");
+        assert_eq!(f(&j, "url"), Some("mailto:prof@example.org"));
+        assert_eq!(f(&j, "title"), Some("Répondre"));
     }
 }

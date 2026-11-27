@@ -1,7 +1,7 @@
 //! Requêtes en lecture seule de l'API (avec sérialisation JSON directe sur le chemin critique `list`).
 
 use crate::date::{format_duration, human_date, now_utc, Date, DateTime, When, DAY, WEEKDAYS_FR};
-use crate::json::{write_str, Json};
+use crate::json::{write_str, Json, Key};
 use crate::model::{default_color, Calendar, Event, Task};
 use crate::search::Query;
 use crate::store::{Kind, Occ, Store};
@@ -110,6 +110,9 @@ pub(crate) fn occ_json(st: &Store, o: &Occ) -> Json {
         .set("recurring", e.repeat.is_some())
         .set("readonly", e.readonly || cal.map(|c| c.url.is_some()).unwrap_or(false))
         .set("status", e.status());
+    if let Some(u) = e.url() {
+        j.insert("url", u);
+    }
     if let Some(k) = &o.key {
         j.insert("occurrence", k.as_str());
     }
@@ -194,6 +197,10 @@ pub(crate) fn list_fast_json(st: &Store, p: &Json) -> Result<String, String> {
         out.push_str(if readonly { "true" } else { "false" });
         out.push_str(r#","status":"#);
         write_str(&mut out, e.status());
+        if let Some(u) = e.url() {
+            out.push_str(r#","url":"#);
+            write_str(&mut out, u);
+        }
         if let Some(k) = &o.key {
             out.push_str(r#","occurrence":"#);
             write_str(&mut out, k);
@@ -203,13 +210,11 @@ pub(crate) fn list_fast_json(st: &Store, p: &Json) -> Result<String, String> {
     out.push(']');
 
     if p.get("tasks").as_bool().unwrap_or(false) {
+        let to_excl = to.date.add_days(if to.sec > 0 { 1 } else { 0 });
+        let in_win = |d: Date| d >= from.date && d < to_excl;
         let tasks: Vec<Json> = st
             .tasks()
-            .filter(|t| {
-                t.due_date()
-                    .map(|d| d >= from.date && d < to.date.add_days(if to.sec > 0 { 1 } else { 0 }))
-                    .unwrap_or(false)
-            })
+            .filter(|t| t.due_date().map(in_win).unwrap_or(false) || t.scheduled_date().map(in_win).unwrap_or(false))
             .filter(|t| visible(st, t.calendar.as_deref(), &filter, hidden))
             .map(|t| t.to_json(&st.local))
             .collect();
@@ -233,13 +238,11 @@ pub(crate) fn list(st: &Store, p: &Json) -> R {
         .collect();
     let mut out = Json::obj().set("from", from.fast_string()).set("to", to.fast_string()).set("events", events);
     if p.get("tasks").as_bool().unwrap_or(false) {
+        let to_excl = to.date.add_days(if to.sec > 0 { 1 } else { 0 });
+        let in_win = |d: Date| d >= from.date && d < to_excl;
         let tasks: Vec<Json> = st
             .tasks()
-            .filter(|t| {
-                t.due_date()
-                    .map(|d| d >= from.date && d < to.date.add_days(if to.sec > 0 { 1 } else { 0 }))
-                    .unwrap_or(false)
-            })
+            .filter(|t| t.due_date().map(in_win).unwrap_or(false) || t.scheduled_date().map(in_win).unwrap_or(false))
             .filter(|t| visible(st, t.calendar.as_deref(), &filter, hidden))
             .map(|t| t.to_json(&st.local))
             .collect();
@@ -257,8 +260,28 @@ pub(crate) fn item_json(st: &Store, id: &str) -> R {
     let doc = crate::yaml::Doc::parse(&raw);
     let mut extra = Json::obj();
     let known = [
-        "title", "start", "end", "calendar", "location", "tags", "repeat", "except", "tz", "alarm", "status", "due",
-        "priority", "done_at", "duration", "uid",
+        "title",
+        "start",
+        "end",
+        "calendar",
+        "location",
+        "tags",
+        "repeat",
+        "except",
+        "tz",
+        "alarm",
+        "status",
+        "due",
+        "scheduled",
+        "defer",
+        "estimate",
+        "priority",
+        "done_at",
+        "duration",
+        "uid",
+        "url",
+        "parent",
+        "links",
     ];
     for k in doc.keys() {
         if !known.contains(&k) {
@@ -281,6 +304,7 @@ pub(crate) fn event_json(st: &Store, e: &Event) -> Json {
     Json::obj()
         .set("id", e.id.as_ref())
         .set("kind", "event")
+        .set("folder", e.folder())
         .set("title", e.title.as_ref())
         .set("start", e.start.to_file_string())
         .set("end", e.end.map(|w| w.to_file_string()))
@@ -289,6 +313,9 @@ pub(crate) fn event_json(st: &Store, e: &Event) -> Json {
         .set("calendar", e.calendar.as_deref())
         .set("color", cal.map(|c| c.color.as_str()))
         .set("location", e.location.as_deref())
+        .set("url", e.url())
+        .set("parent", e.parent())
+        .set("links", e.links().iter().map(|l| Json::from(l.as_ref())).collect::<Vec<_>>())
         .set("tags", e.tags.iter().map(|t| Json::from(t.as_ref())).collect::<Vec<_>>())
         .set("repeat", e.repeat.as_ref().map(|r| r.to_rule_string()))
         .set("repeat_text", e.repeat.as_ref().map(|r| r.describe()))
@@ -373,18 +400,298 @@ pub(crate) fn task_order(t: &Task) -> (u8, i64, u8, &str) {
     (st, due, pr, t.title.as_ref())
 }
 
+fn folder_matches(id: &str, folder: &str, filter: &str) -> bool {
+    let f = filter.trim().trim_matches('/');
+    if f.is_empty() {
+        return true;
+    }
+    if f == "events" || f == "tasks" {
+        return id.starts_with(&format!("{f}/"));
+    }
+    if f.starts_with("events/") || f.starts_with("tasks/") {
+        return id.starts_with(&format!("{f}/"));
+    }
+    folder == f || folder.starts_with(&format!("{f}/"))
+}
+
+fn has_all_tags(item_tags: &[std::sync::Arc<str>], required: &[String]) -> bool {
+    required.iter().all(|req| {
+        let rf = crate::search::fold(req.trim_start_matches('#'));
+        item_tags.iter().any(|t| crate::search::fold(t) == rf)
+    })
+}
+
+fn matches_where(st: &Store, id: &str, conds: &[(Key, Json)]) -> bool {
+    if conds.is_empty() {
+        return true;
+    }
+    let Some(raw) = st.read_disk(id) else {
+        return false;
+    };
+    let doc = crate::yaml::Doc::parse(&raw);
+    for (k, expected) in conds {
+        if expected.is_null() {
+            if doc.raw(k).is_some() {
+                return false;
+            }
+            continue;
+        }
+        let Some(want) = expected.as_str() else {
+            // booléen ou nombre : comparaison sur la valeur brute
+            let want_s = expected.to_string();
+            if doc.raw(k).map(|r| r.trim() != want_s).unwrap_or(true) {
+                return false;
+            }
+            continue;
+        };
+        let list = doc.get(k).as_list();
+        let ok = if !list.is_empty() {
+            list.iter().any(|x| x.eq_ignore_ascii_case(want))
+        } else {
+            doc.str(k).map(|v| v.eq_ignore_ascii_case(want)).unwrap_or(false)
+        };
+        if !ok {
+            return false;
+        }
+    }
+    true
+}
+
 pub(crate) fn tasks(st: &Store, p: &Json) -> R {
     let incl = p.get("include_done").as_bool().unwrap_or(false);
+    let incl_def = p.get("include_deferred").as_bool().unwrap_or(true);
     let status = p.get("status").as_str();
+    let folder = p.get("folder").as_str();
+    let calendar = p.get("calendar").as_str();
+    let tag = p.get("tag").as_str().map(|t| vec![t.to_string()]);
+    let parent = p.get("parent").as_str();
+    let today = now_local(st).date;
     let mut v: Vec<&Task> = st
         .tasks()
         .filter(|t| match status {
             Some(s) => t.status == s,
             None => incl || t.is_open(),
         })
+        .filter(|t| incl_def || !t.is_deferred(today))
+        .filter(|t| folder.map(|f| folder_matches(&t.id, t.folder(), f)).unwrap_or(true))
+        .filter(|t| calendar.map(|c| t.calendar.as_deref() == Some(c)).unwrap_or(true))
+        .filter(|t| tag.as_deref().map(|req| has_all_tags(&t.tags, req)).unwrap_or(true))
+        .filter(|t| match parent {
+            None => true,
+            Some("none") | Some("") => t.parent().is_none(),
+            Some(pid) => t.parent() == Some(pid),
+        })
         .collect();
     v.sort_by(|a, b| task_order(a).cmp(&task_order(b)));
     Ok(Json::Arr(v.iter().map(|t| t.to_json(&st.local)).collect()))
+}
+
+pub(crate) fn folders(st: &Store) -> R {
+    Ok(Json::Arr(st.folders()))
+}
+
+fn parse_opt_date(p: &Json, k: &str) -> Result<Option<Date>, String> {
+    match p.get(k).as_str() {
+        Some(s) if !s.trim().is_empty() => Ok(Some(parse_dt(s)?.date)),
+        _ => Ok(None),
+    }
+}
+
+/// Requête composable sur les événements et les tâches : dossier, calendrier, tags, statut,
+/// priorité, parent, URL, échéances (`due`, `scheduled`, `defer`), texte et champs YAML libres (`where`).
+pub(crate) fn query(st: &Store, p: &Json) -> R {
+    let kind_filter = p.get("kind").as_str().unwrap_or("all");
+    if !matches!(kind_filter, "all" | "event" | "task") {
+        return Err(format!("kind inconnu : {kind_filter} (attendu : all, event, task)"));
+    }
+    let folder = p.get("folder").as_str();
+    let calendars = p.get("calendars").str_list().or_else(|| p.get("calendar").as_str().map(|c| vec![c.to_string()]));
+    let tags = p.get("tags").str_list().or_else(|| p.get("tag").as_str().map(|t| vec![t.to_string()]));
+    let statuses = p.get("status").str_list();
+    let priorities = p.get("priority").str_list();
+    let parent = p.get("parent").as_str();
+    let has_url = p.get("has_url").as_bool();
+    let has_due = p.get("has_due").as_bool();
+    let due_before = parse_opt_date(p, "due_before")?;
+    let due_after = parse_opt_date(p, "due_after")?;
+    let sched_before = parse_opt_date(p, "scheduled_before")?;
+    let sched_after = parse_opt_date(p, "scheduled_after")?;
+    let actionable = p.get("actionable").as_bool().unwrap_or(false);
+    let include_deferred = p.get("include_deferred").as_bool().unwrap_or(!actionable);
+    let q = p.get("q").as_str().filter(|s| !s.trim().is_empty()).map(Query::new);
+    let where_conds = p.get("where").as_obj();
+    let sort_by = p.get("sort").as_str().unwrap_or("default");
+    let limit = p.get("limit").as_i64().unwrap_or(100).clamp(0, 5000) as usize;
+    let today = now_local(st).date;
+    let mut buf = String::with_capacity(256);
+
+    let mut rows: Vec<((i64, u8, String), Json)> = Vec::new();
+
+    let include_events = matches!(kind_filter, "all" | "event")
+        && !actionable
+        && priorities.is_none()
+        && has_due.is_none()
+        && due_before.is_none()
+        && due_after.is_none()
+        && sched_before.is_none()
+        && sched_after.is_none();
+
+    if include_events {
+        for e in st.events() {
+            if let Some(f) = folder {
+                if !folder_matches(&e.id, e.folder(), f) {
+                    continue;
+                }
+            }
+            if let Some(cals) = &calendars {
+                if !cals.iter().any(|c| Some(c.as_str()) == e.calendar.as_deref()) {
+                    continue;
+                }
+            }
+            if let Some(req) = &tags {
+                if !has_all_tags(&e.tags, req) {
+                    continue;
+                }
+            }
+            if let Some(sts) = &statuses {
+                if !sts.iter().any(|s| s.eq_ignore_ascii_case(e.status())) {
+                    continue;
+                }
+            }
+            if let Some(pid) = parent {
+                let ok = if pid.is_empty() || pid == "none" { e.parent().is_none() } else { e.parent() == Some(pid) };
+                if !ok {
+                    continue;
+                }
+            }
+            if let Some(u) = has_url {
+                if e.url().is_some() != u {
+                    continue;
+                }
+            }
+            if let Some(query) = &q {
+                if e.search_score(query, &mut buf) == 0 {
+                    continue;
+                }
+            }
+            if !matches_where(st, &e.id, where_conds) {
+                continue;
+            }
+            let start_days = match e.start {
+                When::Date(d) => d.days(),
+                When::Local(dt) => dt.date.days(),
+                When::Utc(t) => st.local.to_local(t).date.days(),
+            };
+            let key = match sort_by {
+                "title" => (0, 0, e.title.to_lowercase()),
+                "id" => (0, 0, e.id.to_string()),
+                "start" => (start_days, 0, e.start.to_file_string()),
+                _ => (start_days, 1, e.title.to_lowercase()),
+            };
+            rows.push((key, event_json(st, e)));
+        }
+    }
+
+    if matches!(kind_filter, "all" | "task") {
+        for t in st.tasks() {
+            if actionable && (!t.is_open() || t.is_deferred(today)) {
+                continue;
+            }
+            if !include_deferred && t.is_deferred(today) {
+                continue;
+            }
+            if let Some(f) = folder {
+                if !folder_matches(&t.id, t.folder(), f) {
+                    continue;
+                }
+            }
+            if let Some(cals) = &calendars {
+                if !cals.iter().any(|c| Some(c.as_str()) == t.calendar.as_deref()) {
+                    continue;
+                }
+            }
+            if let Some(req) = &tags {
+                if !has_all_tags(&t.tags, req) {
+                    continue;
+                }
+            }
+            if let Some(sts) = &statuses {
+                if !sts.iter().any(|s| s.eq_ignore_ascii_case(t.status)) {
+                    continue;
+                }
+            }
+            if let Some(prs) = &priorities {
+                if !t.priority.map(|pr| prs.iter().any(|p| p.eq_ignore_ascii_case(pr))).unwrap_or(false) {
+                    continue;
+                }
+            }
+            if let Some(pid) = parent {
+                let ok = if pid.is_empty() || pid == "none" { t.parent().is_none() } else { t.parent() == Some(pid) };
+                if !ok {
+                    continue;
+                }
+            }
+            if let Some(u) = has_url {
+                if t.url().is_some() != u {
+                    continue;
+                }
+            }
+            if let Some(hd) = has_due {
+                if t.due.is_some() != hd {
+                    continue;
+                }
+            }
+            if let Some(db) = due_before {
+                if !t.due_date().map(|d| d <= db).unwrap_or(false) {
+                    continue;
+                }
+            }
+            if let Some(da) = due_after {
+                if !t.due_date().map(|d| d >= da).unwrap_or(false) {
+                    continue;
+                }
+            }
+            if let Some(sb) = sched_before {
+                if !t.scheduled_date().map(|d| d <= sb).unwrap_or(false) {
+                    continue;
+                }
+            }
+            if let Some(sa) = sched_after {
+                if !t.scheduled_date().map(|d| d >= sa).unwrap_or(false) {
+                    continue;
+                }
+            }
+            if let Some(query) = &q {
+                if t.search_score(query, &mut buf) == 0 {
+                    continue;
+                }
+            }
+            if !matches_where(st, &t.id, where_conds) {
+                continue;
+            }
+            let pr = match t.priority {
+                Some("high") => 0,
+                Some("medium") => 1,
+                Some("low") => 3,
+                _ => 2,
+            };
+            let key = match sort_by {
+                "title" => (0, 0, t.title.to_lowercase()),
+                "id" => (0, 0, t.id.to_string()),
+                "priority" => (pr as i64, 0, t.title.to_lowercase()),
+                "scheduled" => (t.scheduled_date().map(|d| d.days()).unwrap_or(i64::MAX), pr, t.title.to_lowercase()),
+                "due" => (t.due_date().map(|d| d.days()).unwrap_or(i64::MAX), pr, t.title.to_lowercase()),
+                _ => {
+                    let st_ord = if t.is_open() { 0 } else { 1 };
+                    (t.due_date().map(|d| d.days()).unwrap_or(i64::MAX), st_ord * 4 + pr, t.title.to_lowercase())
+                }
+            };
+            rows.push((key, t.to_json(&st.local)));
+        }
+    }
+
+    rows.sort_by(|a, b| a.0.cmp(&b.0));
+    Ok(Json::Arr(rows.into_iter().take(limit).map(|(_, j)| j).collect()))
 }
 
 pub(crate) fn calendars(st: &Store) -> R {
@@ -527,12 +834,16 @@ pub(crate) fn brief(st: &Store, p: &Json) -> R {
             lines.push(format!("… et {} autres", later.len() - 14));
         }
     }
-    let mut open: Vec<&Task> = st.tasks().filter(|t| t.is_open()).collect();
+    let deferred_count = st.tasks().filter(|t| t.is_open() && t.is_deferred(today)).count();
+    let mut open: Vec<&Task> = st.tasks().filter(|t| t.is_open() && !t.is_deferred(today)).collect();
     open.sort_by(|a, b| task_order(a).cmp(&task_order(b)));
     let fmt_task = |t: &Task| -> String {
         let mut s = format!("- {}", t.title);
         if let Some(d) = t.due_date() {
             s.push_str(&format!(" ({})", date_label(d, today)));
+        }
+        if let Some(est) = t.estimate() {
+            s.push_str(&format!(" ~{}", format_duration(est)));
         }
         match t.priority {
             Some("high") => s.push_str(" !haute"),
@@ -550,9 +861,19 @@ pub(crate) fn brief(st: &Store, p: &Json) -> R {
     let overdue: Vec<&&Task> = open.iter().filter(|t| t.due_date().map(|d| d < today).unwrap_or(false)).collect();
     let soon: Vec<&&Task> =
         open.iter().filter(|t| t.due_date().map(|d| d >= today && d < today.add_days(days)).unwrap_or(false)).collect();
+    let scheduled_today: Vec<&&Task> = open
+        .iter()
+        .filter(|t| {
+            t.scheduled_date() == Some(today) && t.due_date().map(|d| d >= today.add_days(days)).unwrap_or(true)
+        })
+        .collect();
     let doing: Vec<&&Task> = open
         .iter()
-        .filter(|t| t.status == "doing" && t.due_date().map(|d| d >= today.add_days(days)).unwrap_or(true))
+        .filter(|t| {
+            t.status == "doing"
+                && t.due_date().map(|d| d >= today.add_days(days)).unwrap_or(true)
+                && t.scheduled_date() != Some(today)
+        })
         .collect();
     if !overdue.is_empty() {
         lines.push(format!("Tâches en retard ({}) :", overdue.len()));
@@ -561,6 +882,10 @@ pub(crate) fn brief(st: &Store, p: &Json) -> R {
     if !soon.is_empty() {
         lines.push(format!("Tâches à échéance ({}) :", soon.len()));
         lines.extend(soon.iter().take(10).map(|t| fmt_task(t)));
+    }
+    if !scheduled_today.is_empty() {
+        lines.push(format!("Planifiées aujourd'hui ({}) :", scheduled_today.len()));
+        lines.extend(scheduled_today.iter().take(8).map(|t| fmt_task(t)));
     }
     if !doing.is_empty() {
         lines.push("En cours :".into());
@@ -598,6 +923,7 @@ pub(crate) fn brief(st: &Store, p: &Json) -> R {
         .set("events", occ.len())
         .set("overdue", overdue.len())
         .set("due_soon", soon.len())
+        .set("deferred", deferred_count)
         .set("conflicts", st.conflicts.len()))
 }
 

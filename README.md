@@ -21,7 +21,7 @@ une application native Linux, macOS et Android, une CLI statique et un serveur M
 <a href="https://github.com/kzaria/local-schedule-file-system/releases/latest">Téléchargements</a>
 </p>
 
-> **English summary** — *Local-first calendar & task manager built in zero-dependency Rust + Tauri 2: every event and task is a plain Markdown+YAML file you sync however you like (Syncthing, Git, rsync…). Ships prebuilt apps for Linux, macOS & Android, a 1.6 MB static CLI, a self-hosted web UI + `/agenda.ics` feed, and a 17-tool MCP server for AI agents. MIT licensed and **built to be forked** — the included GitHub Actions CI automatically builds all desktop, mobile and CLI artifacts on your own fork.*
+> **English summary** — *Local-first calendar & task manager built in zero-dependency Rust + Tauri 2: every event and task is a plain Markdown+YAML file you sync however you like (Syncthing, Git, rsync…). Designed around orthogonal composable building blocks (URLs, nested folders, `refile` with link updates, `parent`/`links`, `due`/`scheduled`/`defer`/`estimate`, custom YAML queries, atomic `batch`) with prebuilt apps for Linux, macOS & Android, a 1.6 MB static CLI, a self-hosted web UI + `/agenda.ics` feed, and a 21-tool MCP server for AI agents. MIT licensed and **built to be forked** — the included GitHub Actions CI automatically builds all desktop, mobile and CLI artifacts on your own fork.*
 
 ---
 
@@ -73,7 +73,7 @@ Agenda repose sur **cinq briques indépendantes** autour d'une seule source de v
    │  App Tauri 2        │  │  Binaire CLI statique « agenda »        │
    │  • Linux / macOS    │  │  • CLI humaine et --json                │
    │  • Android (APK)    │  │  • agenda serve (web UI + /agenda.ics)  │
-   │  • UI vanilla HTML/ │  │  • agenda mcp (17 outils pour agents)   │
+   │  • UI vanilla HTML/ │  │  • agenda mcp (21 outils pour agents)   │
    │    CSS/JS partagée  │  │  • agenda remind (desktop, ntfy, exec)  │
    └─────────────────────┘  └─────────────────────────────────────────┘
 ```
@@ -107,9 +107,10 @@ Agenda ne contient aucun serveur propriétaire ni compte utilisateur. Vous synch
 
 ### 3. Moteur Rust zéro dépendance (`crates/agenda-core`)
 - **Dates, fuseaux & RRULE** : lecture directe de `/usr/share/zoneinfo` (TZif v1/v2), `tzdata` Android, règles POSIX et table de secours ; répétitions RFC 5545 complètes avec exceptions.
-- **Langage naturel français** : « Dentiste vendredi 14h-15h @Cabinet #santé », « Sport tous les mardis 18h30 pendant 1h30 », « Rapport demain !haute », « Club le premier mardi du mois 20h »…
+- **Langage naturel français** : « Visio vendredi 14h-15h https://meet.example.org/abc #projet », « Sport tous les mardis 18h30 pendant 1h30 », « Rapport demain !haute », « Club le premier mardi du mois 20h »…
+- **Briques élémentaires composables** : aucun système rigide imposé — combinez librement sous-dossiers récursifs (`folder`, `folders`, `refile` avec mise à jour automatique des liens), URLs natives (NLP, recherche, iCalendar RFC 5545), hiérarchies (`parent`, `links`), tous types d'échéances (`due`, `scheduled`, `defer`, `estimate`), requêtes composables (`query` y compris `where` sur n'importe quel champ YAML libre) et lots atomiques (`batch` avec chaînage `$0`/`$1` et `undo` unique).
 - **Index temporel & mémoire compacte** : buckets par mois, interning `Arc<str>`, parseur YAML rapide lecture-seule (`FastDoc`), verrou `RwLock` pour lectures concurrentes, surveillance temps réel (`inotify` + filet de scrutation).
-- **API unique** : `Api::call(méthode, JSON) -> JSON` (32 méthodes), partagée entre Tauri, CLI, HTTP et MCP.
+- **API unique** : `Api::call(méthode, JSON) -> JSON` (36 méthodes), partagée entre Tauri, CLI, HTTP et MCP.
 
 ### 4. Applications Bureau, Android & Serveur/VPS
 - **Bureau (Linux / macOS)** : enveloppe Tauri 2 utilisant la WebView du système (~5 Mo, pas de Chromium embarqué). Détection automatique des pilotes NVIDIA sous Linux (`WEBKIT_DISABLE_DMABUF_RENDERER=1`).
@@ -118,9 +119,10 @@ Agenda ne contient aucun serveur propriétaire ni compte utilisateur. Vous synch
 - **Rappels (`agenda remind`)** : notifications natives bureau (`notify-send`, `osascript`), push téléphone via [ntfy](https://ntfy.sh), ou commande personnalisée `--exec` avec passage strict par variables d'environnement (sans injection shell).
 
 ### 5. Agents IA (MCP, CLI `--json` ou fichiers directs)
-Agenda expose **17 outils MCP** (`agenda mcp` sur stdio) prêts pour Claude Code, Claude Desktop, OpenCode, Cursor, Hermes ou tout client MCP :
-- `agenda_brief` renvoie toute la situation en ~500 tokens (aujourd'hui, 7 jours, tâches en retard/à venir, conflits).
-- `agenda_list`, `agenda_free`, `agenda_search`, `agenda_calendars`, `agenda_tasks`, `agenda_get`, `agenda_add`, `agenda_add_event`, `agenda_add_task`, `agenda_update`, `agenda_move` (une occurrence ou toute la série), `agenda_complete_task`, `agenda_delete`, `agenda_conflicts`, `agenda_undo`, `agenda_redo`.
+Agenda expose **21 outils MCP** (`agenda mcp` sur stdio) prêts pour Claude Code, Claude Desktop, OpenCode, Cursor, Hermes ou tout client MCP :
+- `agenda_brief` renvoie toute la situation en ~500 tokens (aujourd'hui, 7 jours, tâches en retard/à venir/planifiées, conflits).
+- `agenda_query`, `agenda_folders`, `agenda_refile`, `agenda_batch` pour composer n'importe quel workflow (GTD, projets/sous-tâches, cours par dossier, champs YAML personnalisés) en un minimum d'appels atomiques.
+- `agenda_list`, `agenda_free`, `agenda_search`, `agenda_calendars`, `agenda_tasks`, `agenda_get`, `agenda_add`, `agenda_add_event`, `agenda_add_task`, `agenda_update`, `agenda_move`, `agenda_complete_task`, `agenda_delete`, `agenda_conflicts`, `agenda_undo`, `agenda_redo`.
 - Configuration prête à copier-coller pour chaque agent : [`docs/AGENTS-IA.md`](docs/AGENTS-IA.md) (et skill dédié [`docs/hermes-skill.md`](docs/hermes-skill.md)).
 
 ---
@@ -128,9 +130,12 @@ Agenda expose **17 outils MCP** (`agenda mcp` sur stdio) prêts pour Claude Code
 ## En ligne de commande
 
 ```sh
-agenda add "Dentiste vendredi 14h-15h @Cabinet #santé"
+agenda add "Visio vendredi 14h-15h https://meet.example.org/abc #projet" --folder projets/app
 agenda today                  # ou week, list --from 2026-10-01 --to 2026-10-31
-agenda tasks
+agenda folders                # arborescence des dossiers events/ et tasks/
+agenda query --folder projets --actionable --where coef=3
+agenda mv rapport --folder archives/2026
+agenda tasks --no-deferred
 agenda done rapport           # un mot du titre suffit s'il est unique
 agenda free --min 60 --day-start 17:00
 agenda brief                  # résumé court pour un humain ou un agent

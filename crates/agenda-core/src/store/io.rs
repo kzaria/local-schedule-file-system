@@ -87,6 +87,63 @@ pub fn walk(root: &Path, rel: &str, out: &mut Vec<String>, conflicts: &mut Vec<S
     }
 }
 
+/// Parcours récursif des sous-dossiers non cachés (chemins relatifs depuis `root`).
+pub fn walk_dirs(root: &Path, rel: &str, out: &mut Vec<String>) {
+    let Ok(rd) = fs::read_dir(root.join(rel)) else { return };
+    for e in rd.flatten() {
+        let name = e.file_name().to_string_lossy().to_string();
+        if skip_name(&name) {
+            continue;
+        }
+        let Ok(ft) = e.file_type() else { continue };
+        if ft.is_dir() {
+            let r = format!("{rel}/{name}");
+            out.push(r.clone());
+            walk_dirs(root, &r, out);
+        }
+    }
+}
+
+/// Vérifie et normalise un sous-dossier logique (`cours/maths` ou `tasks/cours/maths` → `cours/maths`).
+pub fn sanitize_folder(kind: &str, raw: &str) -> Result<String, String> {
+    let mut t = raw.trim().trim_matches('/');
+    let prefix = if kind == "event" { "events" } else { "tasks" };
+    if t == prefix {
+        return Ok(String::new());
+    }
+    if let Some(rest) = t.strip_prefix(&format!("{prefix}/")) {
+        t = rest.trim_matches('/');
+    }
+    if t.is_empty() {
+        return Ok(String::new());
+    }
+    let mut parts = Vec::new();
+    for seg in t.split('/') {
+        if seg.is_empty() || seg == "." || seg == ".." || skip_name(seg) || seg.contains(['\\', '\0', ':', '\n', '\r'])
+        {
+            return Err(format!("dossier invalide : {raw}"));
+        }
+        parts.push(seg);
+    }
+    Ok(parts.join("/"))
+}
+
+/// Vérifie qu'une URL ou référence ne contient pas de schéma exécutable dangereux ni de caractère de contrôle.
+pub fn validate_uri(raw: &str) -> Result<String, String> {
+    let s = raw.trim();
+    if s.is_empty() {
+        return Ok(String::new());
+    }
+    if s.chars().any(|c| c.is_control()) {
+        return Err("URL ou lien invalide (caractère de contrôle)".into());
+    }
+    let low = s.to_ascii_lowercase();
+    if low.starts_with("javascript:") || low.starts_with("vbscript:") || low.starts_with("data:") {
+        return Err(format!("schéma d'URL refusé : {s}"));
+    }
+    Ok(s.to_string())
+}
+
 /// Vérifie qu'un identifiant désigne bien un fichier de l'agenda (pas d'évasion du dossier).
 pub fn check_id(id: &str) -> Result<(), String> {
     let ok = (id.starts_with("events/") || id.starts_with("tasks/") || id.starts_with("calendars/"))

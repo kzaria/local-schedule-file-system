@@ -30,7 +30,7 @@ repo=${GITHUB_REPOSITORY:-kzaria/local-schedule-file-system}
   echo
   echo "- Guide d'installation : [INSTALLER.md](https://github.com/$repo/blob/$tag/INSTALLER.md)"
   echo "- Format des fichiers : [docs/AGENDA.md](https://github.com/$repo/blob/$tag/docs/AGENDA.md)"
-  echo "- Agents IA (17 outils MCP + CLI) : [docs/AGENTS-IA.md](https://github.com/$repo/blob/$tag/docs/AGENTS-IA.md)"
+  echo "- Agents IA (21 outils MCP + CLI) : [docs/AGENTS-IA.md](https://github.com/$repo/blob/$tag/docs/AGENTS-IA.md)"
   echo "- **Open-source (MIT) et fork libre** : [CONTRIBUTING.md](https://github.com/$repo/blob/$tag/CONTRIBUTING.md) (la CI recompile Linux, macOS, Android et CLI directement sur votre fork)"
   echo
   echo "| Appareil | Fichier |"

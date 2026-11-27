@@ -40,8 +40,9 @@ fn main() {
     println!("RSS avant {r0} Ko, après {r1} Ko ; raw 0 Ko, body {} Ko, items {}", body / 1024, st.items.len());
     println!("tas vivant : {} Ko", LIVE.load(Ordering::Relaxed) / 1024);
     println!(
-        "taille Event {} o, Item {} o, RRule {} o",
+        "taille Event {} o, Task {} o, Item {} o, RRule {} o",
         std::mem::size_of::<agenda_core::model::Event>(),
+        std::mem::size_of::<agenda_core::model::Task>(),
         std::mem::size_of::<agenda_core::store::Item>(),
         std::mem::size_of::<agenda_core::rrule::RRule>()
     );

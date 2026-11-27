@@ -312,6 +312,12 @@ pub fn parse(src: &str) -> Vec<Json> {
                 if let Some(v) = text(c, "LOCATION") {
                     j.insert("location", v);
                 }
+                if let Some(v) = text(c, "URL") {
+                    j.insert("url", v);
+                }
+                if let Some(v) = text(c, "RELATED-TO") {
+                    j.insert("parent", v);
+                }
                 let cats = categories(c);
                 if !cats.is_empty() {
                     j.insert("tags", cats);
@@ -350,6 +356,18 @@ pub fn parse(src: &str) -> Vec<Json> {
                 j.insert("status", status);
                 if let Some((d, _)) = c.get("DUE").and_then(parse_dt) {
                     j.insert("due", d.to_file_string());
+                }
+                if let Some((d, _)) = c.get("DTSTART").and_then(parse_dt) {
+                    j.insert("scheduled", d.to_file_string());
+                }
+                if let Some(d) = c.get("DURATION").and_then(|p| parse_duration(&p.value)) {
+                    j.insert("estimate", format_duration(d));
+                }
+                if let Some(v) = text(c, "URL") {
+                    j.insert("url", v);
+                }
+                if let Some(v) = text(c, "RELATED-TO") {
+                    j.insert("parent", v);
                 }
                 if let Some(p) = text(c, "PRIORITY").and_then(|p| p.parse::<u32>().ok()).filter(|p| *p > 0) {
                     j.insert(
@@ -467,6 +485,12 @@ pub fn export(events: &[&Event], tasks: &[&Task], local: &Tz, name: &str, now: i
         if let Some(l) = e.location.as_deref() {
             fold_line(&mut s, &format!("LOCATION:{}", escape(l)));
         }
+        if let Some(u) = e.url() {
+            fold_line(&mut s, &format!("URL:{u}"));
+        }
+        if let Some(p) = e.parent() {
+            fold_line(&mut s, &format!("RELATED-TO:{}", escape(p)));
+        }
         if !e.tags.is_empty() {
             let t: Vec<String> = e.tags.iter().map(|t| escape(t)).collect();
             fold_line(&mut s, &format!("CATEGORIES:{}", t.join(",")));
@@ -496,6 +520,18 @@ pub fn export(events: &[&Event], tasks: &[&Task], local: &Tz, name: &str, now: i
         fold_line(&mut s, &format!("SUMMARY:{}", escape(&t.title)));
         if let Some(d) = t.due {
             fold_line(&mut s, &fmt_dt("DUE", d, local_name));
+        }
+        if let Some(sc) = t.scheduled() {
+            fold_line(&mut s, &fmt_dt("DTSTART", sc, local_name));
+        }
+        if let Some(est) = t.estimate() {
+            fold_line(&mut s, &format!("DURATION:PT{est}S"));
+        }
+        if let Some(u) = t.url() {
+            fold_line(&mut s, &format!("URL:{u}"));
+        }
+        if let Some(p) = t.parent() {
+            fold_line(&mut s, &format!("RELATED-TO:{}", escape(p)));
         }
         let st = match t.status {
             "done" => "COMPLETED",
@@ -590,5 +626,32 @@ mod tests {
         fold_line(&mut s, &format!("SUMMARY:{}", "é".repeat(100)));
         assert!(s.split("\r\n").all(|l| l.len() <= 75));
         assert_eq!(unfold(&s)[0], format!("SUMMARY:{}", "é".repeat(100)));
+    }
+
+    #[test]
+    fn aller_retour_url_et_tache_planifiee() {
+        let ev = Event::from_doc(
+            "events/2026-10/visio.md",
+            &Doc::parse("---\ntitle: Visio\nstart: 2026-10-05 14:00\nend: 2026-10-05 15:00\nurl: \"https://meet.example.org/abc\"\nparent: tasks/projets/alpha.md\n---\n"),
+        )
+        .unwrap();
+        let tk = Task::from_doc(
+            "tasks/dm.md",
+            &Doc::parse("---\ntitle: DM maths\ndue: 2026-10-10\nscheduled: 2026-10-08 16:00\nestimate: 1h30\nurl: \"https://ent.example.org/dm\"\nparent: tasks/cours/maths.md\n---\n"),
+        )
+        .unwrap();
+        let tz = Tz::fixed("Europe/Paris", 7200);
+        let out = export(&[&ev], &[&tk], &tz, "Agenda", 0);
+        assert!(out.contains("URL:https://meet.example.org/abc"));
+        assert!(out.contains("URL:https://ent.example.org/dm"));
+        assert!(out.contains("RELATED-TO:tasks/projets/alpha.md"));
+        assert!(out.contains("DURATION:PT5400S"));
+        let back = parse(&out);
+        assert_eq!(back[0].get("url").as_str(), Some("https://meet.example.org/abc"));
+        assert_eq!(back[0].get("parent").as_str(), Some("tasks/projets/alpha.md"));
+        assert_eq!(back[1].get("url").as_str(), Some("https://ent.example.org/dm"));
+        assert_eq!(back[1].get("scheduled").as_str(), Some("2026-10-08 16:00"));
+        assert_eq!(back[1].get("estimate").as_str(), Some("1h30"));
+        assert_eq!(back[1].get("parent").as_str(), Some("tasks/cours/maths.md"));
     }
 }

@@ -5,13 +5,14 @@ use crate::Ctx;
 use agenda_core::json::Json;
 use std::io::{BufRead, Write};
 
-const INSTRUCTIONS: &str = "Agenda et tâches de l'utilisateur, stockés dans un dossier de fichiers Markdown/YAML. \
-Commencez par agenda_brief pour avoir la situation, et agenda_calendars pour connaître les calendriers existants. \
+const INSTRUCTIONS: &str = "Agenda et tâches de l'utilisateur, stockés en fichiers Markdown + YAML (briques élémentaires composables). \
+Commencez par agenda_brief (situation), agenda_calendars (calendriers) et agenda_folders (arborescence des dossiers). \
 Les dates s'écrivent AAAA-MM-JJ ou AAAA-MM-JJ HH:MM (heure locale). \
-agenda_add accepte une phrase en français (« Dentiste vendredi 14h-15h @Cabinet #santé »). \
-Les identifiants sont des chemins (events/2026-10/dentiste.md). Rien n'est effacé : les suppressions vont dans .trash/ et agenda_undo annule la dernière opération. \
-Pour déplacer une seule occurrence d'une série, utilisez agenda_move avec occurrence et scope=\"one\". \
-Pour modifier, passez seulement les champs à changer ; une valeur null supprime le champ.";
+agenda_add accepte une phrase en français avec URL, @lieu, #tags, +calendrier, !priorité (« Visio vendredi 14h https://meet.example.org/abc #projet »). \
+Chaque élément peut combiner librement : sous-dossier (folder), URL (url), hiérarchie (parent), liens (links), échéances (due, scheduled, defer, estimate) et champs YAML libres (interrogeables via agenda_query + where). \
+Les identifiants sont des chemins (events/2026-10/dentiste.md, tasks/cours/maths/dm.md). \
+Utilisez agenda_refile pour déplacer/renommer un fichier (met à jour parent/links automatiquement), et agenda_batch pour exécuter plusieurs créations/liens atomiquement (chaînage $0, $1… + 1 seul agenda_undo). \
+Rien n'est effacé : les suppressions vont dans .trash/ et agenda_undo annule la dernière opération.";
 
 fn prop(t: &str, d: &str) -> Json {
     Json::obj().set("type", t).set("description", d)
@@ -84,51 +85,111 @@ fn tools() -> Vec<(&'static str, &'static str, Json)> {
             schema(vec![], &[]),
         ),
         (
-            "agenda_add",
-            "Ajoute un événement ou une tâche décrit en français naturel. Renvoie l'identifiant et un résumé à vérifier.",
+            "agenda_folders",
+            "Arborescence des dossiers sous events/ et tasks/ avec le nombre d'éléments et de tâches ouvertes.",
+            schema(vec![], &[]),
+        ),
+        (
+            "agenda_query",
+            "Requête composable combinant tous les filtres : type, dossier, calendriers, tags, statut, priorité, parent, URL, échéances (due/scheduled/defer), recherche plein texte et champs YAML libres (where).",
             schema(
-                vec![(
-                    "text",
-                    prop(
-                        "string",
-                        "ex. « Sport tous les mardis 18h30 pendant 1h30 », « Rapport demain !haute »",
+                vec![
+                    ("kind", prop("string", "all (défaut), event ou task")),
+                    ("folder", prop("string", "préfixe de dossier, ex. « cours/maths » ou « tasks/projets »")),
+                    ("calendars", arr("filtrer par calendriers")),
+                    ("tags", arr("mots-clés tous requis (insensible aux accents)")),
+                    ("status", arr("statuts acceptés, ex. [\"todo\", \"doing\"]")),
+                    ("priority", arr("priorités acceptées : high, medium, low")),
+                    ("parent", prop("string", "identifiant parent exact, ou « none » pour les éléments racines")),
+                    ("has_url", prop("boolean", "true : avec URL, false : sans URL")),
+                    ("has_due", prop("boolean", "true : avec échéance due, false : sans")),
+                    ("due_before", prop("string", "échéance <= AAAA-MM-JJ")),
+                    ("due_after", prop("string", "échéance >= AAAA-MM-JJ")),
+                    ("scheduled_before", prop("string", "planifié <= AAAA-MM-JJ")),
+                    ("scheduled_after", prop("string", "planifié >= AAAA-MM-JJ")),
+                    ("actionable", prop("boolean", "true : tâches ouvertes non différées (defer <= aujourd'hui)")),
+                    ("include_deferred", prop("boolean", "inclure les tâches différées (défaut true, false si actionable)")),
+                    ("q", prop("string", "recherche plein texte optionnelle")),
+                    (
+                        "where",
+                        Json::obj()
+                            .set("type", "object")
+                            .set("description", "filtre exact sur n'importe quel champ YAML libre (null = champ absent)"),
                     ),
-                )],
+                    ("sort", prop("string", "due, scheduled, start, priority, title ou id")),
+                    ("limit", prop("integer", "nombre maximal de résultats (défaut 100)")),
+                ],
+                &[],
+            ),
+        ),
+        (
+            "agenda_add",
+            "Ajoute un événement ou une tâche décrit en français naturel (comprend URL, @lieu, #tags, +calendrier, !priorité). Renvoie l'identifiant et un résumé à vérifier.",
+            schema(
+                vec![
+                    (
+                        "text",
+                        prop(
+                            "string",
+                            "ex. « Visio vendredi 14h https://meet.example.org/abc #projet », « Rapport demain !haute »",
+                        ),
+                    ),
+                    ("folder", prop("string", "sous-dossier cible optionnel (ex. « cours/maths »)")),
+                ],
                 &["text"],
             ),
         ),
         (
             "agenda_add_event",
-            "Ajoute un événement avec des champs explicites.",
+            "Ajoute un événement avec des champs explicites (URL, dossier, parent, liens, champs YAML libres).",
             schema(
                 vec![
                     ("title", prop("string", "titre")),
                     ("start", prop("string", &format!("{date} ; date seule = journée entière"))),
                     ("end", prop("string", "fin ; journée entière : dernier jour inclus")),
+                    ("folder", prop("string", "sous-dossier sous events/ (défaut AAAA-MM)")),
                     ("location", prop("string", "lieu")),
+                    ("url", prop("string", "URL principale (visio, lien web, fichier…)")),
+                    ("parent", prop("string", "identifiant d'un élément parent (projet, événement…)")),
+                    ("links", arr("liens vers d'autres éléments, fichiers ou URLs")),
                     ("calendar", prop("string", "nom du calendrier (voir agenda_calendars)")),
                     ("tags", arr("mots-clés")),
                     ("repeat", prop("string", "RRULE, ex. FREQ=WEEKLY;BYDAY=TU")),
                     ("alarm", arr("rappels avant le début, ex. [\"15m\", \"1d\"]")),
                     ("notes", prop("string", "notes Markdown")),
+                    (
+                        "extra",
+                        Json::obj().set("type", "object").set("description", "champs YAML libres supplémentaires"),
+                    ),
                 ],
                 &["title", "start"],
             ),
         ),
         (
             "agenda_add_task",
-            "Ajoute une tâche avec des champs explicites.",
+            "Ajoute une tâche avec des champs explicites (échéance, planification, report, durée estimée, URL, dossier, parent, liens).",
             schema(
                 vec![
                     ("title", prop("string", "titre")),
-                    ("due", prop("string", date)),
+                    ("due", prop("string", &format!("échéance ferme ({date})"))),
+                    ("scheduled", prop("string", &format!("date/heure prévue pour y travailler ({date})"))),
+                    ("defer", prop("string", &format!("ne pas montrer avant ({date})"))),
+                    ("estimate", prop("string", "durée estimée, ex. 30m, 1h30")),
+                    ("folder", prop("string", "sous-dossier sous tasks/ (ex. « cours/maths »)")),
                     ("status", prop("string", "todo (défaut), doing, waiting, done, cancelled")),
                     ("priority", prop("string", "high, medium ou low")),
+                    ("url", prop("string", "URL principale (sujet, doc, ticket…)")),
+                    ("parent", prop("string", "identifiant d'un élément parent (projet, jalon, cours…)")),
+                    ("links", arr("liens vers d'autres éléments, fichiers ou URLs")),
                     ("calendar", prop("string", "nom du calendrier")),
                     ("tags", arr("mots-clés")),
                     ("repeat", prop("string", "RRULE : terminer la tâche la reporte")),
                     ("alarm", arr("rappels avant l'échéance, ex. [\"1h\"]")),
                     ("notes", prop("string", "notes Markdown")),
+                    (
+                        "extra",
+                        Json::obj().set("type", "object").set("description", "champs YAML libres supplémentaires"),
+                    ),
                 ],
                 &["title"],
             ),
@@ -195,12 +256,47 @@ fn tools() -> Vec<(&'static str, &'static str, Json)> {
             ),
         ),
         (
+            "agenda_refile",
+            "Déplace et/ou renomme un fichier dans un autre sous-dossier (préserve tout le contenu, met à jour les références parent/links, annulable en 1 agenda_undo).",
+            schema(
+                vec![
+                    ("id", prop("string", "identifiant actuel du fichier")),
+                    ("folder", prop("string", "sous-dossier cible (ex. « projets/app », ou \"\" pour la racine)")),
+                    ("name", prop("string", "nouveau nom de fichier (sans .md)")),
+                    ("update_refs", prop("boolean", "mettre à jour parent/links qui pointent vers ce fichier (défaut true)")),
+                ],
+                &["id"],
+            ),
+        ),
+        (
+            "agenda_batch",
+            "Exécute plusieurs opérations d'écriture atomiquement (un seul agenda_undo, rollback complet en cas d'erreur). Utilisez \"$0\", \"$1\"… pour référencer l'id créé par une étape précédente.",
+            schema(
+                vec![
+                    (
+                        "ops",
+                        Json::obj()
+                            .set("type", "array")
+                            .set("items", Json::obj().set("type", "object"))
+                            .set("description", "liste d'opérations {op: create|add|update|move|delete|task_done|refile|calendar_save, ...}"),
+                    ),
+                    ("label", prop("string", "libellé pour l'historique undo")),
+                ],
+                &["ops"],
+            ),
+        ),
+        (
             "agenda_tasks",
-            "Liste des tâches ouvertes (ou toutes).",
+            "Liste des tâches ouvertes (ou filtrées par statut, dossier, calendrier, tag, parent).",
             schema(
                 vec![
                     ("status", prop("string", "filtrer par statut : todo, doing, waiting, done, cancelled")),
+                    ("folder", prop("string", "filtrer par sous-dossier")),
+                    ("calendar", prop("string", "filtrer par calendrier")),
+                    ("tag", prop("string", "filtrer par tag")),
+                    ("parent", prop("string", "filtrer par parent (ou « none »)")),
                     ("include_done", prop("boolean", "inclure les tâches terminées")),
+                    ("include_deferred", prop("boolean", "inclure les tâches différées (défaut true)")),
                 ],
                 &[],
             ),
@@ -252,10 +348,41 @@ fn call_tool(ctx: &Ctx, name: &str, a: &Json) -> Result<String, String> {
             ]),
         )?,
         "agenda_calendars" => api("calendars", Json::obj())?,
-        "agenda_add" => api("add", Json::obj().set("text", a.get("text").str_or("")))?,
+        "agenda_folders" => api("folders", Json::obj())?,
+        "agenda_query" => api(
+            "query",
+            copy(&[
+                ("kind", "kind"),
+                ("folder", "folder"),
+                ("calendars", "calendars"),
+                ("tags", "tags"),
+                ("status", "status"),
+                ("priority", "priority"),
+                ("parent", "parent"),
+                ("has_url", "has_url"),
+                ("has_due", "has_due"),
+                ("due_before", "due_before"),
+                ("due_after", "due_after"),
+                ("scheduled_before", "scheduled_before"),
+                ("scheduled_after", "scheduled_after"),
+                ("actionable", "actionable"),
+                ("include_deferred", "include_deferred"),
+                ("q", "q"),
+                ("where", "where"),
+                ("sort", "sort"),
+                ("limit", "limit"),
+            ]),
+        )?,
+        "agenda_add" => api("add", copy(&[("text", "text"), ("folder", "folder")]))?,
         "agenda_add_event" | "agenda_add_task" => {
             let mut f = Json::obj();
             for (k, v) in a.as_obj() {
+                if k == "extra" {
+                    for (ek, ev) in v.as_obj() {
+                        f.insert(ek, ev.clone());
+                    }
+                    continue;
+                }
                 let key = if k == "notes" { "body" } else { k.as_ref() };
                 f.insert(key, v.clone());
             }
@@ -270,9 +397,25 @@ fn call_tool(ctx: &Ctx, name: &str, a: &Json) -> Result<String, String> {
             "move",
             copy(&[("id", "id"), ("start", "start"), ("end", "end"), ("occurrence", "occurrence"), ("scope", "scope")]),
         )?,
+        "agenda_refile" => api(
+            "refile",
+            copy(&[("id", "id"), ("folder", "folder"), ("name", "name"), ("update_refs", "update_refs")]),
+        )?,
+        "agenda_batch" => api("batch", copy(&[("ops", "ops"), ("label", "label")]))?,
         "agenda_complete_task" => api("task_done", copy(&[("id", "id"), ("done", "done")]))?,
         "agenda_delete" => api("delete", copy(&[("id", "id"), ("occurrence", "occurrence")]))?,
-        "agenda_tasks" => api("tasks", copy(&[("status", "status"), ("include_done", "include_done")]))?,
+        "agenda_tasks" => api(
+            "tasks",
+            copy(&[
+                ("status", "status"),
+                ("folder", "folder"),
+                ("calendar", "calendar"),
+                ("tag", "tag"),
+                ("parent", "parent"),
+                ("include_done", "include_done"),
+                ("include_deferred", "include_deferred"),
+            ]),
+        )?,
         "agenda_conflicts" => api("conflicts", Json::obj())?,
         "agenda_undo" => api("undo", Json::obj())?,
         "agenda_redo" => api("redo", Json::obj())?,
@@ -384,20 +527,24 @@ mod tests {
             r.contains("agenda_brief")
                 && r.contains("agenda_add_event")
                 && r.contains("agenda_calendars")
+                && r.contains("agenda_folders")
+                && r.contains("agenda_query")
+                && r.contains("agenda_refile")
+                && r.contains("agenda_batch")
                 && r.contains("agenda_move")
                 && r.contains("agenda_undo")
                 && r.contains("agenda_conflicts")
         );
         let r = run(
-            r#"{"jsonrpc":"2.0","id":3,"method":"tools/call","params":{"name":"agenda_add","arguments":{"text":"Rapport demain !haute"}}}"#,
+            r#"{"jsonrpc":"2.0","id":3,"method":"tools/call","params":{"name":"agenda_add","arguments":{"text":"Rapport demain !haute https://example.org/rapport","folder":"projets/q4"}}}"#,
         );
-        assert!(r.contains("tasks/rapport.md") && r.contains("\"isError\":false"), "{r}");
+        assert!(r.contains("tasks/projets/q4/rapport.md") && r.contains("\"isError\":false"), "{r}");
         let r = run(
-            r#"{"jsonrpc":"2.0","id":4,"method":"tools/call","params":{"name":"agenda_add_event","arguments":{"title":"Réunion","start":"2026-10-02 10:00","notes":"ordre du jour"}}}"#,
+            r#"{"jsonrpc":"2.0","id":4,"method":"tools/call","params":{"name":"agenda_add_event","arguments":{"title":"Réunion","start":"2026-10-02 10:00","url":"https://meet.example.org/r","notes":"ordre du jour"}}}"#,
         );
         assert!(r.contains("events/2026-10/reunion.md"), "{r}");
         let raw = std::fs::read_to_string(dir.join("events/2026-10/reunion.md")).unwrap();
-        assert!(raw.ends_with("---\nordre du jour\n"));
+        assert!(raw.ends_with("---\nordre du jour\n") && raw.contains("https://meet.example.org/r"));
         let r = run(
             r#"{"jsonrpc":"2.0","id":5,"method":"tools/call","params":{"name":"agenda_move","arguments":{"id":"events/2026-10/reunion.md","start":"2026-10-02 14:00"}}}"#,
         );
@@ -408,6 +555,21 @@ mod tests {
             r#"{"jsonrpc":"2.0","id":7,"method":"tools/call","params":{"name":"agenda_calendars","arguments":{}}}"#,
         );
         assert!(r.contains("perso") && r.contains("\"isError\":false"), "{r}");
+        let r =
+            run(r#"{"jsonrpc":"2.0","id":11,"method":"tools/call","params":{"name":"agenda_folders","arguments":{}}}"#);
+        assert!(r.contains("tasks/projets/q4") && r.contains("\"isError\":false"), "{r}");
+        let r = run(
+            r#"{"jsonrpc":"2.0","id":12,"method":"tools/call","params":{"name":"agenda_query","arguments":{"has_url":true}}}"#,
+        );
+        assert!(r.contains("tasks/projets/q4/rapport.md") && r.contains("events/2026-10/reunion.md"), "{r}");
+        let r = run(
+            r#"{"jsonrpc":"2.0","id":13,"method":"tools/call","params":{"name":"agenda_batch","arguments":{"ops":[{"op":"create","kind":"task","fields":{"title":"Parent","folder":"projets/q4"}},{"op":"create","kind":"task","fields":{"title":"Enfant","folder":"projets/q4","parent":"$0"}}]}}}"#,
+        );
+        assert!(r.contains(r#"\"count\": 2"#) && r.contains("\"isError\":false"), "{r}");
+        let r = run(
+            r#"{"jsonrpc":"2.0","id":14,"method":"tools/call","params":{"name":"agenda_refile","arguments":{"id":"tasks/projets/q4/parent.md","folder":"archives"}}}"#,
+        );
+        assert!(r.contains("tasks/archives/parent.md") && r.contains(r#"\"updated_refs\": 1"#), "{r}");
         let r =
             run(r#"{"jsonrpc":"2.0","id":8,"method":"tools/call","params":{"name":"agenda_brief","arguments":{}}}"#);
         assert!(r.contains("Rapport"));

@@ -34,19 +34,23 @@ d'aucun autre accès : ni réseau, ni reste du disque.
 
 | Outil | Usage |
 |---|---|
-| `agenda_brief` | **Toujours en premier** : résumé (~500 tokens) d'aujourd'hui, des 7 jours à venir, des tâches en retard/à échéance, des conflits |
-| `agenda_list` | occurrences d'événements sur une période (`from`, `to` ou `days`) + tâches à échéance |
+| `agenda_brief` | **Toujours en premier** : résumé (~500 tokens) d'aujourd'hui, des 7 jours à venir, des tâches en retard/à échéance/planifiées, des conflits |
+| `agenda_list` | occurrences d'événements sur une période (`from`, `to` ou `days`) + tâches à échéance/planifiées |
+| `agenda_query` | requête composable : `folder`, `calendars`, `tags`, `status`, `priority`, `parent`, `has_url`, `due_*`, `scheduled_*`, `actionable`, `q`, champs YAML libres `where` |
+| `agenda_folders` | arborescence des sous-dossiers sous `events/` et `tasks/` avec compteurs |
 | `agenda_free` | créneaux libres (`from`, `to`, `min_minutes`, `day_start`, `day_end`) |
 | `agenda_search` | recherche plein texte, insensible aux accents |
 | `agenda_calendars` | liste les calendriers existants (noms, couleurs, abonnements) |
-| `agenda_add` | ajout en **français naturel** : « Dentiste vendredi 14h-15h @Cabinet #santé » |
-| `agenda_add_event` / `agenda_add_task` | ajout avec des champs explicites |
-| `agenda_get` | un élément complet (champs, notes, révision) |
+| `agenda_add` | ajout en **français naturel** (avec extraction auto des URLs) + `folder` optionnel |
+| `agenda_add_event` / `agenda_add_task` | ajout avec des champs explicites (`folder`, `url`, `parent`, `links`, `scheduled`, `defer`, `estimate`, `extra`) |
+| `agenda_get` | un élément complet (champs, notes, `extra`, révision) |
 | `agenda_update` | modifier des champs (`null` supprime) |
 | `agenda_move` | déplacer / redimensionner un événement ou une seule occurrence (`scope: "one" \| "all"`) |
+| `agenda_refile` | déplacer / renommer un fichier dans un autre sous-dossier en mettant à jour `parent`/`links` |
+| `agenda_batch` | lot atomique d'écritures (1 seul `agenda_undo`, chaînage `"$0"`, `"$1"`…) |
 | `agenda_complete_task` | terminer / rouvrir une tâche |
 | `agenda_delete` | mettre à la corbeille, ou supprimer une seule occurrence (`occurrence`) |
-| `agenda_tasks` | tâches ouvertes (ou par statut) |
+| `agenda_tasks` | tâches ouvertes (filtrables par `status`, `folder`, `calendar`, `tag`, `parent`) |
 | `agenda_conflicts` | lister les conflits de synchronisation champ par champ |
 | `agenda_undo` / `agenda_redo` | annuler ou rétablir la dernière opération |
 

@@ -28,16 +28,20 @@ pub const METHODS: &[(&str, &str)] = &[
     ("list", "{from?, to?, calendars?, include_hidden?, tasks?} occurrences d'événements (et tâches à échéance) sur une période"),
     ("get", "{id} un élément complet (champs, corps, révision)"),
     ("parse", "{text} analyse une phrase en français sans rien écrire (aperçu)"),
-    ("add", "{text, kind?, fields?} crée depuis une phrase en français ; fields complète ou remplace"),
-    ("create", "{kind: event|task|calendar, fields} crée un élément"),
+    ("add", "{text, kind?, folder?, fields?} crée depuis une phrase en français ; fields complète ou remplace"),
+    ("create", "{kind: event|task|calendar, folder?, fields} crée un élément"),
     ("update", "{id, fields, rev?} modifie des champs (null supprime) avec fusion à trois voies"),
+    ("refile", "{id, folder?, name?, update_refs?} déplace/renomme un fichier dans un sous-dossier et met à jour les liens"),
+    ("batch", "{ops, label?} exécute un lot d'écritures atomiquement (1 undo, $0/$1… pour chaîner les IDs)"),
     ("move", "{id, start, end?, occurrence?, scope?: one|all} déplace/redimensionne un événement"),
     ("delete", "{id, occurrence?} met à la corbeille (ou supprime une seule occurrence)"),
     ("task_done", "{id, done?} termine ou rouvre une tâche (les tâches répétées avancent)"),
     ("undo", "annule la dernière opération"),
     ("redo", "rétablit l'opération annulée"),
     ("search", "{q, limit?} recherche insensible aux accents"),
-    ("tasks", "{status?, include_done?} liste des tâches"),
+    ("query", "{kind?, folder?, calendars?, tags?, status?, priority?, parent?, has_url?, has_due?, due_before?, due_after?, scheduled_before?, scheduled_after?, actionable?, include_deferred?, q?, where?, sort?, limit?} requête composable"),
+    ("folders", "arborescence des dossiers (events/, tasks/) et nombre d'éléments"),
+    ("tasks", "{status?, folder?, calendar?, tag?, parent?, include_done?, include_deferred?} liste des tâches"),
     ("calendars", "liste des calendriers"),
     ("calendar_save", "{name, fields} crée ou modifie un calendrier"),
     ("free", "{from?, to?, min?, day_start?, day_end?} créneaux libres"),
@@ -87,6 +91,8 @@ fn is_readonly_method(method: &str) -> bool {
             | "get"
             | "parse"
             | "search"
+            | "query"
+            | "folders"
             | "tasks"
             | "calendars"
             | "free"
@@ -296,6 +302,8 @@ fn dispatch_read(st: &Store, method: &str, p: &Json) -> R {
         "get" => queries::item_json(st, s(p, "id")?),
         "parse" => Ok(crate::nlp::parse(s(p, "text")?, queries::now_local(st))),
         "search" => queries::search(st, p),
+        "query" => queries::query(st, p),
+        "folders" => queries::folders(st),
         "tasks" => queries::tasks(st, p),
         "calendars" => queries::calendars(st),
         "free" => queries::free(st, p),
@@ -318,6 +326,8 @@ fn dispatch_write(st: &mut Store, method: &str, p: &Json) -> R {
         "add" => mutations::add(st, p),
         "create" => mutations::create(st, p),
         "update" => mutations::update(st, p),
+        "refile" => mutations::refile(st, p),
+        "batch" => mutations::batch(st, p),
         "move" => mutations::move_event(st, p),
         "delete" => mutations::delete(st, p),
         "task_done" => mutations::task_done(st, p),
@@ -499,6 +509,139 @@ mod tests {
         assert_eq!(e.get("readonly").as_bool(), Some(true));
         let id = e.get("id").as_str().unwrap();
         assert!(a.call_json("delete", &Json::obj().set("id", id)).is_err());
+        std::fs::remove_dir_all(&dir).unwrap();
+    }
+
+    #[test]
+    fn briques_composables_query_refile_batch() {
+        let (a, dir) = api("composable");
+        let today = Tz::load("Europe/Paris").unwrap().to_local(now_utc()).date;
+        let tomorrow = today.add_days(1).to_string();
+        let next_week = today.add_days(7).to_string();
+
+        // batch atomique : crée un projet, une sous-tâche liée ($0), une tâche différée et un événement avec URL
+        let res = a
+            .call_json(
+                "batch",
+                &Json::obj().set("label", "initialiser cours").set(
+                    "ops",
+                    vec![
+                        Json::obj().set("op", "create").set("kind", "task").set(
+                            "fields",
+                            Json::obj()
+                                .set("title", "Réviser contrôle maths")
+                                .set("folder", "cours/maths")
+                                .set("due", tomorrow.as_str())
+                                .set("scheduled", today.to_string())
+                                .set("estimate", "1h30")
+                                .set("priority", "high")
+                                .set("tags", vec!["lycée", "maths"])
+                                .set("url", "https://ent.example.org/maths")
+                                .set("coef", "3"),
+                        ),
+                        Json::obj().set("op", "create").set("kind", "task").set(
+                            "fields",
+                            Json::obj()
+                                .set("title", "Faire fiche suites")
+                                .set("folder", "cours/maths")
+                                .set("parent", "$0")
+                                .set("links", vec!["$0", "notes/suites.md"])
+                                .set("coef", "3"),
+                        ),
+                        Json::obj().set("op", "create").set("kind", "task").set(
+                            "fields",
+                            Json::obj()
+                                .set("title", "Inscription concours")
+                                .set("folder", "orientation")
+                                .set("defer", next_week.as_str())
+                                .set("due", today.add_days(30).to_string()),
+                        ),
+                        Json::obj()
+                            .set("op", "add")
+                            .set("text", "Visio tutorat demain 18h-19h https://meet.example.org/tut #maths")
+                            .set("folder", "cours/maths"),
+                    ],
+                ),
+            )
+            .unwrap();
+        assert_eq!(res.get("count").as_i64(), Some(4));
+        let proj_id = res.get("results").as_arr()[0].get("id").as_str().unwrap().to_string();
+        let child_id = res.get("results").as_arr()[1].get("id").as_str().unwrap().to_string();
+        let ev_id = res.get("results").as_arr()[3].get("id").as_str().unwrap().to_string();
+        assert_eq!(proj_id, "tasks/cours/maths/reviser-controle-maths.md");
+        assert_eq!(ev_id, "events/cours/maths/visio-tutorat.md");
+
+        // folders renvoie l'arborescence et les compteurs
+        let folders = a.call_json("folders", &Json::obj()).unwrap();
+        assert!(folders
+            .as_arr()
+            .iter()
+            .any(|f| f.get("path").as_str() == Some("tasks/cours/maths") && f.get("count").as_i64() == Some(2)));
+
+        // query composable : dossier + parent + champs YAML libres (`where`) + actionable + has_url
+        let q1 = a
+            .call_json("query", &Json::obj().set("folder", "cours/maths").set("where", Json::obj().set("coef", "3")))
+            .unwrap();
+        assert_eq!(q1.as_arr().len(), 2);
+
+        let q_children = a.call_json("query", &Json::obj().set("parent", proj_id.as_str())).unwrap();
+        assert_eq!(q_children.as_arr().len(), 1);
+        assert_eq!(q_children.as_arr()[0].get("id").as_str(), Some(child_id.as_str()));
+
+        let q_act = a.call_json("query", &Json::obj().set("kind", "task").set("actionable", true)).unwrap();
+        assert_eq!(q_act.as_arr().len(), 2); // la tâche différée est masquée
+
+        let q_url = a.call_json("query", &Json::obj().set("has_url", true)).unwrap();
+        assert_eq!(q_url.as_arr().len(), 2);
+
+        // brief masque les tâches différées et indique le compteur
+        let br = a.call_json("brief", &Json::obj()).unwrap();
+        assert_eq!(br.get("deferred").as_i64(), Some(1));
+        assert!(!br.get("text").as_str().unwrap().contains("Inscription concours"));
+
+        // list_fast_json reste strictement identique à list même avec URL et scheduled
+        let params = Json::obj().set("from", today.to_string()).set("days", 3i64).set("tasks", true);
+        let slow = Json::obj().set("ok", true).set("result", a.call_json("list", &params).unwrap());
+        let fast = Json::parse(&a.call("list", &params.to_compact())).unwrap();
+        assert_eq!(fast, slow);
+
+        // refile déplace le parent et met à jour l'enfant
+        let rf =
+            a.call_json("refile", &Json::obj().set("id", proj_id.as_str()).set("folder", "cours/maths/ds1")).unwrap();
+        let moved_id = rf.get("id").as_str().unwrap().to_string();
+        assert_eq!(rf.get("updated_refs").as_i64(), Some(1));
+        assert_eq!(
+            a.call_json("get", &Json::obj().set("id", child_id.as_str())).unwrap().get("parent").as_str(),
+            Some(moved_id.as_str())
+        );
+
+        // batch en erreur → rollback complet sans trace sur disque
+        let bad = a.call_json(
+            "batch",
+            &Json::obj().set(
+                "ops",
+                vec![
+                    Json::obj()
+                        .set("op", "create")
+                        .set("kind", "task")
+                        .set("fields", Json::obj().set("title", "Ne doit pas persister")),
+                    Json::obj()
+                        .set("op", "create")
+                        .set("kind", "task")
+                        .set("fields", Json::obj().set("title", "URL invalide").set("url", "javascript:alert(1)")),
+                ],
+            ),
+        );
+        assert!(bad.is_err());
+        assert!(!dir.join("tasks/ne-doit-pas-persister.md").exists());
+
+        // undo annule le refile, puis un second undo annule tout le batch initial
+        a.call_json("undo", &Json::obj()).unwrap();
+        assert!(dir.join(&proj_id).exists());
+        a.call_json("undo", &Json::obj()).unwrap();
+        assert!(!dir.join(&proj_id).exists());
+        assert!(!dir.join(&child_id).exists());
+        assert!(!dir.join(&ev_id).exists());
         std::fs::remove_dir_all(&dir).unwrap();
     }
 }

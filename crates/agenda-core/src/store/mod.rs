@@ -11,7 +11,10 @@ pub mod io;
 pub mod journal;
 pub mod merge;
 
-pub use io::{atomic_write, check_id, conflict_original, fmt_rev, hash, is_conflict_name, rev_hash, rev_of, skip_name};
+pub use io::{
+    atomic_write, check_id, conflict_original, fmt_rev, hash, is_conflict_name, rev_hash, rev_of, sanitize_folder,
+    skip_name, validate_uri, walk_dirs,
+};
 pub use journal::{Change, Op};
 pub use merge::set_field;
 
@@ -702,12 +705,34 @@ impl Store {
         Ok(())
     }
 
-    /// Chemin libre pour un nouvel élément.
-    pub fn new_path(&self, kind: &str, title: &str, date: Option<Date>) -> String {
+    /// Chemin libre pour un nouvel élément (dans `folder` si précisé).
+    pub fn new_path_in(
+        &self,
+        kind: &str,
+        title: &str,
+        date: Option<Date>,
+        folder: Option<&str>,
+    ) -> Result<String, String> {
         let slug = slugify(title);
-        let dir = match kind {
-            "task" => "tasks".to_string(),
-            "calendar" => "calendars".to_string(),
+        let dir = match (kind, folder) {
+            ("calendar", _) => "calendars".to_string(),
+            ("task", Some(f)) => {
+                let clean = sanitize_folder("task", f)?;
+                if clean.is_empty() {
+                    "tasks".to_string()
+                } else {
+                    format!("tasks/{clean}")
+                }
+            }
+            ("event", Some(f)) => {
+                let clean = sanitize_folder("event", f)?;
+                if clean.is_empty() {
+                    "events".to_string()
+                } else {
+                    format!("events/{clean}")
+                }
+            }
+            ("task", None) => "tasks".to_string(),
             _ => {
                 let d = date.unwrap_or_else(|| self.local.to_local(crate::date::now_utc()).date);
                 format!("events/{:04}-{:02}", d.y, d.m)
@@ -717,18 +742,40 @@ impl Store {
         loop {
             let rel = if n == 1 { format!("{dir}/{slug}.md") } else { format!("{dir}/{slug}-{n}.md") };
             if !self.items.contains_key(rel.as_str()) && !self.root.join(&rel).exists() {
-                return rel;
+                return Ok(rel);
             }
             n += 1;
         }
+    }
+
+    /// Chemin libre pour un nouvel élément (dossier par défaut).
+    pub fn new_path(&self, kind: &str, title: &str, date: Option<Date>) -> String {
+        self.new_path_in(kind, title, date, None).unwrap_or_else(|_| format!("tasks/{}.md", slugify(title)))
     }
 
     /// Crée un élément à partir de champs JSON (clés du format de fichier).
     pub fn create(&mut self, kind: &str, fields: &Json, op: &mut Op) -> Result<String, String> {
         let mut doc = Doc::new();
         let order = [
-            "title", "start", "end", "due", "status", "priority", "calendar", "location", "tags", "repeat", "except",
-            "tz", "alarm",
+            "title",
+            "start",
+            "end",
+            "due",
+            "scheduled",
+            "defer",
+            "estimate",
+            "status",
+            "priority",
+            "calendar",
+            "location",
+            "url",
+            "parent",
+            "links",
+            "tags",
+            "repeat",
+            "except",
+            "tz",
+            "alarm",
         ];
         for k in order {
             if fields.has(k) && !fields.get(k).is_null() {
@@ -736,7 +783,7 @@ impl Store {
             }
         }
         for (k, v) in fields.as_obj() {
-            if !order.contains(&k.as_ref()) && !matches!(k.as_ref(), "kind" | "id" | "rev") && !v.is_null() {
+            if !order.contains(&k.as_ref()) && !matches!(k.as_ref(), "kind" | "id" | "rev" | "folder") && !v.is_null() {
                 set_field(&mut doc, k, v)?;
             }
         }
@@ -758,15 +805,217 @@ impl Store {
             "calendar" => None,
             _ => return Err(format!("type inconnu : {kind}")),
         };
+        let folder = fields.get("folder").as_str();
         let rel = match (kind, fields.get("name").as_str()) {
             ("calendar", Some(n)) => format!("calendars/{}.md", slugify(n)),
-            _ => self.new_path(kind, &title, date),
+            _ => self.new_path_in(kind, &title, date, folder)?,
         };
         if kind == "calendar" && self.root.join(&rel).exists() {
             return Err(format!("le calendrier {rel} existe déjà"));
         }
         self.write(&rel, &text, op)?;
         Ok(rel)
+    }
+
+    /// Supprime un fichier sans passer par `.trash/` (usage interne : déplacement `refile`, rollback `batch`).
+    fn remove_direct(&mut self, rel: &str, op: &mut Op) -> Result<(), String> {
+        let before = self.read_disk(rel);
+        if before.is_none() {
+            return Err(format!("{rel} n'existe pas"));
+        }
+        fs::remove_file(self.root.join(rel)).map_err(|e| format!("suppression de {rel} : {e}"))?;
+        op.changes.push(Change { path: rel.into(), before, after: None });
+        self.remove_item(rel);
+        self.conflicts.retain(|c| c != rel);
+        self.bump(rel);
+        Ok(())
+    }
+
+    /// Annule en place une opération partielle qui n'a pas encore été validée (rollback atomique de `batch`).
+    pub fn rollback(&mut self, op: Op) {
+        for c in op.changes.into_iter().rev() {
+            match c.before {
+                Some(b) => {
+                    if atomic_write(&self.root.join(&c.path), b.as_bytes()).is_ok() {
+                        if !is_conflict_name(&c.path) {
+                            self.index(&c.path, &b);
+                        } else {
+                            self.bump(&c.path);
+                        }
+                    }
+                }
+                None => {
+                    let _ = fs::remove_file(self.root.join(&c.path));
+                    self.remove_item(&c.path);
+                    if c.path.starts_with("calendars/") {
+                        self.load_calendars();
+                    }
+                    self.bump(&c.path);
+                }
+            }
+        }
+    }
+
+    /// Déplace et/ou renomme un fichier dans un autre sous-dossier (conservé dans `op` pour `undo`).
+    /// Si `update_refs` est vrai, met à jour `parent` et `links` dans les éléments qui pointent vers `id`.
+    pub fn refile(
+        &mut self,
+        id: &str,
+        folder: Option<&str>,
+        name: Option<&str>,
+        update_refs: bool,
+        op: &mut Op,
+    ) -> Result<(String, usize), String> {
+        if id.starts_with("sub:") {
+            return Err("abonnement en lecture seule".into());
+        }
+        check_id(id)?;
+        let kind = if id.starts_with("events/") {
+            "event"
+        } else if id.starts_with("tasks/") {
+            "task"
+        } else {
+            return Err("seuls les événements et les tâches peuvent être déplacés".into());
+        };
+        let raw = self.read_disk(id).ok_or_else(|| format!("{id} : introuvable"))?;
+        let root_dir = if kind == "event" { "events" } else { "tasks" };
+        let (cur_dir, cur_file) = id.rsplit_once('/').unwrap_or((root_dir, id));
+        let target_dir = match folder {
+            Some(f) => {
+                let clean = sanitize_folder(kind, f)?;
+                if clean.is_empty() {
+                    root_dir.to_string()
+                } else {
+                    format!("{root_dir}/{clean}")
+                }
+            }
+            None => cur_dir.to_string(),
+        };
+        let new_id = match name {
+            Some(n) => {
+                let stem = n.trim().strip_suffix(".md").unwrap_or(n.trim());
+                if stem.is_empty() {
+                    return Err("nom de fichier vide".into());
+                }
+                let candidate = format!("{target_dir}/{}.md", slugify(stem));
+                check_id(&candidate)?;
+                if candidate != id
+                    && (self.items.contains_key(candidate.as_str()) || self.root.join(&candidate).exists())
+                {
+                    return Err(format!("le fichier {candidate} existe déjà"));
+                }
+                candidate
+            }
+            None => {
+                let base_stem = cur_file.strip_suffix(".md").unwrap_or(cur_file);
+                let mut n = 1usize;
+                loop {
+                    let cand = if n == 1 {
+                        format!("{target_dir}/{base_stem}.md")
+                    } else {
+                        format!("{target_dir}/{base_stem}-{n}.md")
+                    };
+                    if cand == id || (!self.items.contains_key(cand.as_str()) && !self.root.join(&cand).exists()) {
+                        check_id(&cand)?;
+                        break cand;
+                    }
+                    n += 1;
+                }
+            }
+        };
+        if new_id == id {
+            return Ok((new_id, 0));
+        }
+        self.write(&new_id, &raw, op)?;
+        self.remove_direct(id, op)?;
+
+        let mut updated_refs = 0usize;
+        if update_refs {
+            let mut refs: Vec<(String, bool, Option<Vec<String>>)> = Vec::new();
+            for (other_id, it) in &self.items {
+                match &it.kind {
+                    Kind::Event(e) => {
+                        let p_match = e.parent() == Some(id);
+                        let l_match = e.links().iter().any(|l| l.as_ref() == id);
+                        if p_match || l_match {
+                            let new_links = l_match.then(|| {
+                                e.links()
+                                    .iter()
+                                    .map(|l| if l.as_ref() == id { new_id.clone() } else { l.to_string() })
+                                    .collect()
+                            });
+                            refs.push((other_id.to_string(), p_match, new_links));
+                        }
+                    }
+                    Kind::Task(t) => {
+                        let p_match = t.parent() == Some(id);
+                        let l_match = t.links().iter().any(|l| l.as_ref() == id);
+                        if p_match || l_match {
+                            let new_links = l_match.then(|| {
+                                t.links()
+                                    .iter()
+                                    .map(|l| if l.as_ref() == id { new_id.clone() } else { l.to_string() })
+                                    .collect()
+                            });
+                            refs.push((other_id.to_string(), p_match, new_links));
+                        }
+                    }
+                    Kind::Invalid(_) => {}
+                }
+            }
+            refs.sort_by(|a, b| a.0.cmp(&b.0));
+            for (ref_id, upd_parent, upd_links) in refs {
+                let mut patch = Json::obj();
+                if upd_parent {
+                    patch.insert("parent", new_id.as_str());
+                }
+                if let Some(links) = upd_links {
+                    patch.insert("links", links);
+                }
+                self.update(&ref_id, &patch, None, op)?;
+                updated_refs += 1;
+            }
+        }
+        Ok((new_id, updated_refs))
+    }
+
+    /// Arborescence des dossiers (`events/`, `tasks/`) avec le nombre d'éléments par dossier.
+    pub fn folders(&self) -> Vec<Json> {
+        let mut stats: BTreeMap<String, (usize, usize)> = BTreeMap::new();
+        stats.insert("events".into(), (0, 0));
+        stats.insert("tasks".into(), (0, 0));
+        let mut disk_dirs = Vec::new();
+        walk_dirs(&self.root, "events", &mut disk_dirs);
+        walk_dirs(&self.root, "tasks", &mut disk_dirs);
+        for d in disk_dirs {
+            stats.entry(d).or_insert((0, 0));
+        }
+        for (id, it) in &self.items {
+            if let Some((dir, _)) = id.rsplit_once('/') {
+                let e = stats.entry(dir.to_string()).or_insert((0, 0));
+                e.0 += 1;
+                if let Kind::Task(t) = &it.kind {
+                    if t.is_open() {
+                        e.1 += 1;
+                    }
+                }
+            }
+        }
+        stats
+            .into_iter()
+            .map(|(path, (count, open_tasks))| {
+                let (root, folder) = match path.split_once('/') {
+                    Some((r, f)) => (r, f),
+                    None => (path.as_str(), ""),
+                };
+                Json::obj()
+                    .set("path", path.as_str())
+                    .set("root", root)
+                    .set("folder", folder)
+                    .set("count", count)
+                    .set("open_tasks", open_tasks)
+            })
+            .collect()
     }
 
     /// Détache une occurrence d'une série : ajoute l'exception et crée un événement séparé.
@@ -825,7 +1074,7 @@ impl Store {
         let now = now_local_string(&self.local);
         let mut patch = Json::obj();
         if done {
-            if let (Some(r), Some(due)) = (&t.repeat, t.due) {
+            if let (Some(r), Some(due)) = (t.repeat(), t.due) {
                 let wall = match due {
                     When::Date(d) => d.midnight(),
                     When::Local(dt) => dt,
@@ -1205,7 +1454,7 @@ pub mod tests {
         s.task_done(&id2, true, &mut op).unwrap();
         assert_eq!(s.task(&id2).unwrap().status, "done");
         s.task_done(&id2, false, &mut op).unwrap();
-        assert!(s.task(&id2).unwrap().done_at.is_none());
+        assert!(s.task(&id2).unwrap().done_at().is_none());
         fs::remove_dir_all(&dir).unwrap();
     }
 
@@ -1219,6 +1468,51 @@ pub mod tests {
         let dir = tmpdir("refus");
         fs::write(dir.join("autre.txt"), "x").unwrap();
         assert!(Store::open(&dir, false, Tz::utc()).is_err());
+        assert!(sanitize_folder("task", "../etc").is_err());
+        assert!(sanitize_folder("task", "cours/.secret").is_err());
+        assert_eq!(sanitize_folder("task", "tasks/cours/maths/").unwrap(), "cours/maths");
+        assert!(validate_uri("javascript:alert(1)").is_err());
+        assert!(validate_uri("data:text/html,x").is_err());
+        assert!(validate_uri("https://example.org/a").is_ok());
+        fs::remove_dir_all(&dir).unwrap();
+    }
+
+    #[test]
+    fn dossiers_refile_et_references() {
+        let dir = tmpdir("refile");
+        let mut s = open(&dir);
+        let mut op = Op::new("créer");
+        let proj =
+            s.create("task", &Json::obj().set("title", "Projet Alpha").set("folder", "projets"), &mut op).unwrap();
+        assert_eq!(proj, "tasks/projets/projet-alpha.md");
+        let child = s
+            .create(
+                "task",
+                &Json::obj()
+                    .set("title", "Maquette")
+                    .set("folder", "projets")
+                    .set("parent", proj.as_str())
+                    .set("links", vec![proj.as_str(), "https://figma.example.org/1"]),
+                &mut op,
+            )
+            .unwrap();
+        s.commit(op);
+        assert_eq!(s.folders().iter().filter(|f| f.get("path").as_str() == Some("tasks/projets")).count(), 1);
+        // refile déplace le parent ET met à jour les références dans l'enfant en une opération annulable
+        let mut op = Op::new("classer");
+        let (moved, refs) = s.refile(&proj, Some("archives/2026"), Some("alpha-v1"), true, &mut op).unwrap();
+        s.commit(op);
+        assert_eq!(moved, "tasks/archives/2026/alpha-v1.md");
+        assert_eq!(refs, 1);
+        assert!(!dir.join(&proj).exists());
+        assert!(dir.join(&moved).exists());
+        assert_eq!(s.task(&child).unwrap().parent(), Some(moved.as_str()));
+        assert_eq!(s.task(&child).unwrap().links()[0].as_ref(), moved.as_str());
+        // un seul undo rétablit le fichier et ses références
+        s.undo().unwrap();
+        assert!(dir.join(&proj).exists());
+        assert!(!dir.join(&moved).exists());
+        assert_eq!(s.task(&child).unwrap().parent(), Some(proj.as_str()));
         fs::remove_dir_all(&dir).unwrap();
     }
 }
