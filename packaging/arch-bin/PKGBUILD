@@ -2,7 +2,7 @@
 # PKGBUILD « -bin » : télécharge l'app (compilée dans Arch Linux par la CI) et la CLI
 # statique depuis la Release GitHub. Installation : makepkg -si
 pkgname=agenda-bin
-pkgver=0.1.1
+pkgver=0.2.0
 pkgrel=1
 pkgdesc="Agenda et tâches local-first (Markdown + YAML) : app de bureau Tauri et CLI"
 arch=('x86_64')

@@ -419,12 +419,13 @@ fn stamp(now: i64) -> String {
     fmt_dt("DTSTAMP", When::Utc(now), None)
 }
 
-fn uid_for(id: &str, uid: &Option<String>) -> String {
-    uid.clone().unwrap_or_else(|| format!("{:016x}@agenda.localfirst.dev", crate::store::hash(id.as_bytes())))
+fn uid_for(id: &str, uid: Option<&str>) -> String {
+    uid.map(str::to_string)
+        .unwrap_or_else(|| format!("{:016x}@agenda.localfirst.dev", crate::store::hash(id.as_bytes())))
 }
 
 pub fn export(events: &[&Event], tasks: &[&Task], local: &Tz, name: &str, now: i64) -> String {
-    let mut s = String::new();
+    let mut s = String::with_capacity((events.len() + tasks.len()) * 320 + 256);
     for l in ["BEGIN:VCALENDAR", "VERSION:2.0", "PRODID:-//localfirst//Agenda//FR", "CALSCALE:GREGORIAN"] {
         fold_line(&mut s, l);
     }
@@ -433,11 +434,12 @@ pub fn export(events: &[&Event], tasks: &[&Task], local: &Tz, name: &str, now: i
         fold_line(&mut s, &format!("X-WR-TIMEZONE:{}", local.name));
     }
     let local_name = local.name.contains('/').then_some(local.name.as_str());
+    let dtstamp = stamp(now);
     for e in events {
-        let zone = e.tz.as_deref().or(local_name);
+        let zone = e.tz().or(local_name);
         fold_line(&mut s, "BEGIN:VEVENT");
-        fold_line(&mut s, &format!("UID:{}", escape(&uid_for(&e.id, &e.uid))));
-        fold_line(&mut s, &stamp(now));
+        fold_line(&mut s, &format!("UID:{}", escape(&uid_for(&e.id, e.uid()))));
+        fold_line(&mut s, &dtstamp);
         fold_line(&mut s, &format!("SUMMARY:{}", escape(&e.title)));
         fold_line(&mut s, &fmt_dt("DTSTART", e.start, zone));
         match (e.start, e.end) {
@@ -449,20 +451,20 @@ pub fn export(events: &[&Event], tasks: &[&Task], local: &Tz, name: &str, now: i
                 fold_line(&mut s, &fmt_dt("DTEND", When::Date(last.add_days(1)), None));
             }
             (_, Some(end)) => fold_line(&mut s, &fmt_dt("DTEND", end, zone)),
-            (_, None) => fold_line(&mut s, &format!("DURATION:PT{}S", e.duration.unwrap_or(3600))),
+            (_, None) => fold_line(&mut s, &format!("DURATION:PT{}S", e.duration().unwrap_or(3600))),
         }
         if let Some(r) = &e.repeat {
             fold_line(&mut s, &format!("RRULE:{}", r.to_rule_string()));
-            for x in &e.except {
+            for &x in e.except() {
                 // les exceptions sans heure désignent l'occurrence de ce jour-là
-                let w = match (*x, e.start) {
+                let w = match (x, e.start) {
                     (When::Date(d), When::Local(st)) => When::Local(DateTime { date: d, sec: st.sec }),
                     (w, _) => w,
                 };
                 fold_line(&mut s, &fmt_dt("EXDATE", w, zone));
             }
         }
-        if let Some(l) = &e.location {
+        if let Some(l) = e.location.as_deref() {
             fold_line(&mut s, &format!("LOCATION:{}", escape(l)));
         }
         if !e.tags.is_empty() {
@@ -473,34 +475,36 @@ pub fn export(events: &[&Event], tasks: &[&Task], local: &Tz, name: &str, now: i
         if !body.is_empty() {
             fold_line(&mut s, &format!("DESCRIPTION:{}", escape(body)));
         }
-        if e.status != "confirmed" {
-            fold_line(&mut s, &format!("STATUS:{}", e.status.to_uppercase()));
+        if e.status() != "confirmed" {
+            fold_line(&mut s, &format!("STATUS:{}", e.status().to_uppercase()));
         }
-        for a in e.alarm.clone().unwrap_or_default() {
-            fold_line(&mut s, "BEGIN:VALARM");
-            fold_line(&mut s, "ACTION:DISPLAY");
-            fold_line(&mut s, &format!("DESCRIPTION:{}", escape(&e.title)));
-            fold_line(&mut s, &format!("TRIGGER:-PT{}M", a / 60));
-            fold_line(&mut s, "END:VALARM");
+        if let Some(alarms) = e.alarm.as_deref() {
+            for &a in alarms {
+                fold_line(&mut s, "BEGIN:VALARM");
+                fold_line(&mut s, "ACTION:DISPLAY");
+                fold_line(&mut s, &format!("DESCRIPTION:{}", escape(&e.title)));
+                fold_line(&mut s, &format!("TRIGGER:-PT{}M", a / 60));
+                fold_line(&mut s, "END:VALARM");
+            }
         }
         fold_line(&mut s, "END:VEVENT");
     }
     for t in tasks {
         fold_line(&mut s, "BEGIN:VTODO");
-        fold_line(&mut s, &format!("UID:{}", escape(&uid_for(&t.id, &None))));
-        fold_line(&mut s, &stamp(now));
+        fold_line(&mut s, &format!("UID:{}", escape(&uid_for(&t.id, None))));
+        fold_line(&mut s, &dtstamp);
         fold_line(&mut s, &format!("SUMMARY:{}", escape(&t.title)));
         if let Some(d) = t.due {
             fold_line(&mut s, &fmt_dt("DUE", d, local_name));
         }
-        let st = match t.status.as_str() {
+        let st = match t.status {
             "done" => "COMPLETED",
             "doing" => "IN-PROCESS",
             "cancelled" => "CANCELLED",
             _ => "NEEDS-ACTION",
         };
         fold_line(&mut s, &format!("STATUS:{st}"));
-        if let Some(p) = &t.priority {
+        if let Some(p) = t.priority {
             fold_line(
                 &mut s,
                 &format!(

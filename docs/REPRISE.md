@@ -21,17 +21,29 @@ suite. À lire avant toute nouvelle session de travail.
 
 ## Mesures (bench, 6 000 fichiers)
 
-`cargo run --release -p agenda-core --example bench` :
-ouverture 35–44 ms · occurrences d'un mois 0,7 ms (appel `list` complet avec JSON
-≈ 2,9 ms pour 1 088 occurrences) · recherche ≈ 5 ms · brief ≈ 1 ms ·
-langage naturel ≈ 25 µs.
-CLI statique musl : 1,7 Mo (interface web et polices incluses).
-`agenda serve` : ≈ 8,5 Mo de RSS avec les 6 000 fichiers chargés (la référence
-annonçait 4 Mo : **non atteint** ; le tas vivant est de 5,4 Mo, le reste est le
-surcoût de l'allocateur sur ~50 000 petites chaînes). Piste : index compact
-(titre/début/fin/règle) au lieu de structures analysées, `Arc<str>` pour les
-identifiants (aujourd'hui copiés trois fois). Mesurer avec
-`cargo run --release -p agenda-core --example memtest <dossier>`.
+`cargo run --release -p agenda-core --example bench` (comparé sur la même VM
+Ubuntu 8 vCPU avant/après refonte architecture & mémoire) :
+- ouverture : ~28–37 ms (vs 26–48 ms) ;
+- occurrences d'un mois (`list` complet avec JSON, 1 088 occ.) : **0,74 ms** (vs 2,27 ms, **3,1× plus rapide**) ;
+- recherche : **1,95 ms** (vs 3,94 ms, **−51 %**) ;
+- `brief` : **0,47 ms** (vs 0,88 ms, **−47 %**) ;
+- rappels 7 jours : **0,51 ms** (vs 0,75 ms, **−32 %**) ;
+- langage naturel : **17 µs**.
+
+`cargo run --release -p agenda-core --example memtest <dossier>` (6 000 fichiers) :
+- tas vivant : **2 282 Ko** (vs 5 388 Ko, **−58 %**) ;
+- RSS : **6 096 Ko** (vs 10 996 Ko, **−45 %**), `raw` en mémoire : **0 Ko** (relu sur disque à la demande + cache LRU 64 entrées pour la fusion 3 voies) ;
+- tailles des structures : `Event` **184 o** (vs 336 o), `Item` **56 o** (vs 120 o), `RRule` 192 o.
+
+Architecture modulaire : `store/` (`io`, `index`, `journal`, `merge`, `mod`) et
+`api/` (`queries`, `mutations`, `mod`) avec `RwLock` (lectures concurrentes),
+index temporel par mois, interning (`Arc<str>`, `Arc<[Arc<str>]>`, `Arc<[i64]>`),
+parseur YAML rapide lecture-seule (`FastDoc`), sérialisation JSON directe pour
+`list`, et HTTP/1.1 Keep-Alive + ETag/304 dans `agenda serve`.
+
+APK Android testé en émulateur Android API 34 (KVM) : installation, demande
+d'accès fichiers et écran d'accueil validés sans crash (680 ms au lancement).
+Téléphone physique réel encore à confirmer par l'utilisateur.
 
 ## Ce qui n'a pas pu être vérifié ici
 

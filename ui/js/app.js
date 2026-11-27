@@ -1,6 +1,6 @@
 // Point d'entrée de l'interface.
 import { call, host, ApiError } from './api.js';
-import { $, $$, esc, icon, todayN, weekStart, monthStart, addMonths, ymd, ds, MONTHS, MONTHS_SHORT, isNarrow, cap, h } from './util.js';
+import { $, $$, esc, icon, todayN, weekStart, monthStart, addMonths, ymd, ds, MONTHS, MONTHS_SHORT, isNarrow, cap, h, nowMin, hm } from './util.js';
 import { renderMonth } from './views/month.js';
 import { renderWeek } from './views/week.js';
 import { renderAgenda } from './views/agenda.js';
@@ -25,10 +25,14 @@ export const app = {
   state: {
     view: null,
     cursor: todayN(),
+    rawEvents: [],
     events: [],
     tasks: [],
     calendars: [],
     version: 0,
+    cachedMetaVersion: -1,
+    cachedTasksIncludeDone: false,
+    lastDayRendered: todayN(),
     info: null,
     hostInfo: {},
     agendaDays: 21,
@@ -54,7 +58,10 @@ app.applyTheme = () => {
   document.documentElement.dataset.theme = t;
   document.documentElement.dataset.accent = app.prefs.accent || 'violet';
   const meta = document.querySelector('meta[name="theme-color"]');
-  if (meta) meta.content = t === 'dark' ? '#121116' : '#f7f6f3';
+  if (meta) meta.content = t === 'dark' ? '#0f0f13' : '#f7f6f2';
+  try {
+    window.AgendaAndroid?.setSystemBars?.(t === 'dark');
+  } catch (e) {}
 };
 media.addEventListener('change', app.applyTheme);
 app.toggleTheme = () => {
@@ -95,7 +102,6 @@ app.toast = (msg, opts = {}) => {
 app.error = (e) => app.toast(e instanceof ApiError || e instanceof Error ? e.message : String(e), { error: true });
 
 // ------------------------------------------------------------ actions
-/** Appel qui modifie l'agenda : rafraîchit et propose l'annulation. */
 /** Marque une écriture locale : ses échos dans la boucle de surveillance ne sont pas « externes ». */
 const local = { busy: 0, until: 0 };
 const mark = (d) => {
@@ -116,7 +122,8 @@ app.act = async (method, params, label) => {
   try {
     const r = await mutate(method, params);
     if (r && r.version) S.version = r.version;
-    await app.refresh();
+    S.cachedMetaVersion = -1;
+    await app.refresh({ full: true });
     if (r && r.conflicts && r.conflicts.length) {
       app.toast(`Modifié ailleurs entre-temps : « ${r.conflicts.join(', ')} » conservé(s), votre version est dans les conflits`, { action: { label: 'Voir', run: () => openConflicts(app) } });
     } else if (label !== false) {
@@ -126,7 +133,8 @@ app.act = async (method, params, label) => {
     return r;
   } catch (e) {
     app.error(e);
-    await app.refresh();
+    S.cachedMetaVersion = -1;
+    await app.refresh({ full: true });
     throw e;
   }
 };
@@ -134,7 +142,8 @@ app.undo = async () => {
   try {
     const r = await mutate('undo');
     S.version = r.version;
-    await app.refresh();
+    S.cachedMetaVersion = -1;
+    await app.refresh({ full: true });
     app.toast(`Annulé : ${r.undone}`, { action: { label: 'Rétablir', run: app.redo } });
     scheduleReminders(app);
   } catch (e) {
@@ -145,7 +154,8 @@ app.redo = async () => {
   try {
     const r = await mutate('redo');
     S.version = r.version;
-    await app.refresh();
+    S.cachedMetaVersion = -1;
+    await app.refresh({ full: true });
     app.toast(`Rétabli : ${r.redone}`);
   } catch (e) {
     app.error(e);
@@ -201,6 +211,10 @@ app.moveEvent = async (ev, start, end) => {
 
 app.calendarColor = (name) => S.calendars.find((c) => c.name === name)?.color;
 app.isHidden = (name) => (app.prefs.hiddenCals || []).includes(name || '') || S.calendars.find((c) => c.name === name)?.hidden;
+app.applyCalendarFilter = () => {
+  S.events = S.rawEvents.filter((e) => !app.isHidden(e.calendar));
+  app.render();
+};
 
 // ------------------------------------------------------------ données
 function range() {
@@ -224,18 +238,25 @@ function range() {
 app.range = range;
 
 let refreshing = null;
-app.refresh = async () => {
+app.refresh = async (opts = {}) => {
   if (!S.info) return;
   const run = async () => {
     const [a, b] = range();
-    const [list, tasks, cals] = await Promise.all([
-      call('list', { from: ds(a), to: ds(b - 1), include_hidden: true, tasks: false }),
-      call('tasks', { include_done: S.view === 'tasks' }),
-      call('calendars'),
-    ]);
-    S.events = list.events.filter((e) => !app.isHidden(e.calendar));
-    S.tasks = tasks;
-    S.calendars = cals;
+    const needDone = S.view === 'tasks';
+    const metaStale = opts.full || S.cachedMetaVersion !== S.version || (needDone && !S.cachedTasksIncludeDone);
+    const reqs = [call('list', { from: ds(a), to: ds(b - 1), include_hidden: true, tasks: false })];
+    if (metaStale) {
+      reqs.push(call('tasks', { include_done: needDone }), call('calendars'));
+    }
+    const res = await Promise.all(reqs);
+    S.rawEvents = res[0].events;
+    if (metaStale) {
+      S.tasks = res[1];
+      S.calendars = res[2];
+      S.cachedMetaVersion = S.version;
+      S.cachedTasksIncludeDone = needDone;
+    }
+    S.events = S.rawEvents.filter((e) => !app.isHidden(e.calendar));
     app.render();
   };
   // évite les rafraîchissements concurrents
@@ -258,7 +279,7 @@ function title() {
       const b = a + (isNarrow() ? 3 : 7);
       const A = ymd(a);
       const B = ymd(b - 1);
-      if (isNarrow()) return A.m === B.m ? `${A.d}–${B.d} ${MONTHS_SHORT[A.m - 1]}` : `${A.d} ${MONTHS_SHORT[A.m - 1]} – ${B.d} ${MONTHS_SHORT[B.m - 1]}`;
+      if (isNarrow()) return A.m === B.m ? `${A.d} – ${B.d} ${MONTHS_SHORT[A.m - 1]}` : `${A.d} ${MONTHS_SHORT[A.m - 1]} – ${B.d} ${MONTHS_SHORT[B.m - 1]}`;
       if (A.m === B.m) return `${A.d} – ${B.d} ${MONTHS[A.m - 1]} <em>${A.y}</em>`;
       return `${A.d} ${MONTHS_SHORT[A.m - 1]} – ${B.d} ${MONTHS_SHORT[B.m - 1]} <em>${B.y}</em>`;
     }
@@ -273,6 +294,7 @@ function title() {
 app.render = () => {
   if (!S.info) return;
   const view = $('#view');
+  S.lastDayRendered = todayN();
   $('#title').innerHTML = title();
   for (const b of $$('[data-view]')) {
     const on = b.dataset.view === S.view;
@@ -288,6 +310,30 @@ app.render = () => {
   renderMini(app, $('#mini'));
   renderCalendars(app, $('#cal-list'));
 };
+
+/** Mise à jour légère chaque minute sans reconstruire le DOM de toute la vue. */
+function tickNow() {
+  if (document.visibilityState !== 'visible' || !S.info) return;
+  const today = todayN();
+  if (today !== S.lastDayRendered) {
+    S.cachedMetaVersion = -1;
+    app.refresh({ full: true });
+    return;
+  }
+  if (S.view === 'week') {
+    const m = nowMin();
+    const top = `calc(var(--hour) * ${m / 60})`;
+    const line = $('.now-line');
+    if (line) line.style.top = top;
+    const badge = $('.now-badge');
+    if (badge) {
+      badge.style.top = top;
+      badge.textContent = hm(m);
+    }
+  } else if (S.view === 'agenda') {
+    app.render();
+  }
+}
 
 app.setView = (v) => {
   if (!v || v === S.view) return;
@@ -320,7 +366,8 @@ async function watchLoop() {
       if (r.version !== S.version) {
         const external = S.version !== 0 && local.busy === 0 && Date.now() > local.until;
         S.version = r.version;
-        await app.refresh();
+        S.cachedMetaVersion = -1;
+        await app.refresh({ full: true });
         scheduleReminders(app);
         if (external && document.visibilityState === 'visible') app.toast('Agenda mis à jour (modification externe)');
       }
@@ -354,6 +401,20 @@ function openSidebar() {
   scrim.onclick = closeSidebar;
   document.body.append(scrim);
 }
+
+// Bouton Retour Android : ferme modale / fiche / menu latéral avant de quitter.
+window.__agendaHandleBack = () => {
+  const layer = $('#layer');
+  if (layer && layer.children.length) {
+    document.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true }));
+    return true;
+  }
+  if ($('#sidebar')?.classList.contains('open')) {
+    closeSidebar();
+    return true;
+  }
+  return false;
+};
 
 // ------------------------------------------------------------ événements globaux
 document.addEventListener('click', (e) => {
@@ -445,13 +506,11 @@ window.addEventListener('resize', () => {
   clearTimeout(window.__rz);
   window.__rz = setTimeout(() => app.refresh(), 150);
 });
-// minuit passé, ligne « maintenant » : rafraîchissement doux chaque minute
-setInterval(() => {
-  if (document.visibilityState === 'visible' && S.info && (S.view === 'week' || S.view === 'agenda')) app.render();
-}, 60000);
+setInterval(tickNow, 60000);
 document.addEventListener('visibilitychange', () => {
   if (document.visibilityState === 'visible' && S.info) {
-    app.refresh();
+    S.cachedMetaVersion = -1;
+    app.refresh({ full: true });
     scheduleReminders(app);
   }
 });
@@ -478,7 +537,7 @@ app.start = async () => {
   }
   S.version = S.info.version;
   $('#view').dataset.view = '';
-  await app.refresh().catch(app.error);
+  await app.refresh({ full: true }).catch(app.error);
   showConflicts(S.info.conflicts);
   if (S.info.invalid && S.info.invalid.length) {
     app.toast(`${S.info.invalid.length} fichier(s) illisible(s) ignoré(s) : ${S.info.invalid[0].id}`, { error: true });
@@ -492,9 +551,10 @@ app.start = async () => {
 app.opened = async () => {
   S.info = await call('info');
   S.version = S.info.version;
+  S.cachedMetaVersion = -1;
   S.cursor = todayN();
   $('#view').dataset.view = '';
-  await app.refresh();
+  await app.refresh({ full: true });
   if (!S.ready) {
     S.ready = true;
     document.body.dataset.ready = '1';

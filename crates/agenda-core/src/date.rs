@@ -229,18 +229,23 @@ pub fn parse_time(t: &str) -> Option<u32> {
 }
 
 impl DateTime {
+    /// Formatage rapide `AAAA-MM-JJ HH:MM[:SS]` directement dans un tampon existant.
+    pub fn push_to(self, s: &mut String) {
+        self.date.push_to(s);
+        s.push(' ');
+        push2(s, self.hour());
+        s.push(':');
+        push2(s, self.minute());
+        if self.sec % 60 != 0 {
+            s.push(':');
+            push2(s, self.sec % 60);
+        }
+    }
+
     /// Formatage rapide `AAAA-MM-JJ HH:MM[:SS]`.
     pub fn fast_string(self) -> String {
         let mut s = String::with_capacity(19);
-        self.date.push_to(&mut s);
-        s.push(' ');
-        push2(&mut s, self.hour());
-        s.push(':');
-        push2(&mut s, self.minute());
-        if self.sec % 60 != 0 {
-            s.push(':');
-            push2(&mut s, self.sec % 60);
-        }
+        self.push_to(&mut s);
         s
     }
 }

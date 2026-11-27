@@ -315,13 +315,13 @@ export function renderOnboarding(app, el, again = false) {
   el.querySelector('[data-pick]')?.addEventListener('click', () => chooseFolder(app));
   el.querySelector('[data-browse]')?.addEventListener('click', () => chooseFolder(app));
   el.querySelector('[data-perm]')?.addEventListener('click', () => {
-    a.requestStorageAccess();
-    const t = setInterval(() => {
+    window.__agendaResumed = () => {
       if (a.hasStorageAccess()) {
-        clearInterval(t);
+        delete window.__agendaResumed;
         renderOnboarding(app, el, again);
       }
-    }, 1000);
+    };
+    a.requestStorageAccess();
   });
   el.querySelectorAll('[data-s]').forEach((b) => (b.onclick = () => (el.querySelector('#ob-path').value = b.dataset.s)));
   el.querySelector('[data-open]')?.addEventListener('click', () => openPath(app, el.querySelector('#ob-path').value.trim(), false));

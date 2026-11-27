@@ -1,4 +1,4 @@
-//! Le dossier agenda : chargement, index en mémoire, écritures sûres.
+//! Le dossier agenda : chargement, index compact en mémoire, index temporel et écritures sûres.
 //!
 //! Garanties :
 //! - écriture atomique (fichier temporaire ignoré par Syncthing, puis renommage) ;
@@ -6,66 +6,90 @@
 //! - fusion champ par champ avec les modifications externes, sans jamais les écraser ;
 //! - chaque opération peut être annulée tant que le fichier n'a pas changé depuis.
 
+pub mod index;
+pub mod io;
+pub mod journal;
+pub mod merge;
+
+pub use io::{atomic_write, check_id, conflict_original, fmt_rev, hash, is_conflict_name, rev_hash, rev_of, skip_name};
+pub use journal::{Change, Op};
+pub use merge::set_field;
+
 use crate::date::{Date, DateTime, When, DAY};
 use crate::json::Json;
-use crate::model::{instant, normalize_priority, slugify, Calendar, Event, Task, STATUSES};
-use crate::rrule::RRule;
+use crate::model::{instant, slugify, Calendar, Event, Task};
 use crate::tz::Tz;
-use crate::yaml::Doc;
-use std::collections::{BTreeMap, HashMap};
+use crate::yaml::{Doc, FastDoc};
+use index::{Interner, TimeIndex};
+use io::walk;
+use merge::validate;
+use std::collections::{BTreeMap, HashMap, VecDeque};
 use std::fs;
-use std::io::Write;
+use std::io::Read;
 use std::path::{Path, PathBuf};
+use std::sync::{Arc, Mutex};
 use std::time::SystemTime;
 
-pub const AGENDA_MD: &str = include_str!("../../../docs/AGENDA.md");
-
-pub fn hash(b: &[u8]) -> u64 {
-    let mut h: u64 = 0xcbf2_9ce4_8422_2325;
-    for &x in b {
-        h ^= x as u64;
-        h = h.wrapping_mul(0x0100_0000_01b3);
-    }
-    h
-}
-
-pub fn rev_of(s: &str) -> String {
-    format!("{:016x}", hash(s.as_bytes()))
-}
+pub const AGENDA_MD: &str = include_str!("../../../../docs/AGENDA.md");
 
 #[derive(Clone, Debug)]
 pub enum Kind {
     Event(Box<Event>),
     Task(Box<Task>),
-    Invalid(String),
+    Invalid(Box<str>),
 }
 
+/// Entrée compacte en mémoire : ne conserve plus le texte brut `raw` (relu sur disque à la demande),
+/// et stocke la révision comme `u64` inline.
 #[derive(Clone, Debug)]
 pub struct Item {
-    pub id: String,
-    pub raw: String,
-    pub rev: String,
+    pub rev: u64,
     pub mtime: Option<SystemTime>,
     pub len: u64,
     pub kind: Kind,
 }
 
-#[derive(Clone, Debug)]
-pub struct Change {
-    pub path: String,
-    pub before: Option<String>,
-    pub after: Option<String>,
+impl Item {
+    pub fn rev_string(&self) -> String {
+        fmt_rev(self.rev)
+    }
 }
 
-#[derive(Clone, Debug, Default)]
-pub struct Op {
-    pub label: String,
-    pub changes: Vec<Change>,
+/// Cache borné des derniers fichiers lus/écrits pour la fusion à trois voies
+/// sans garder les milliers de fichiers bruts en mémoire.
+#[derive(Default)]
+struct HistoryCache {
+    order: VecDeque<String>,
+    entries: HashMap<String, Vec<(u64, String)>>,
 }
 
-impl Op {
-    pub fn new(label: &str) -> Op {
-        Op { label: label.into(), changes: vec![] }
+const HISTORY_MAX_FILES: usize = 64;
+const HISTORY_MAX_REVS: usize = 8;
+
+impl HistoryCache {
+    fn remember(&mut self, id: &str, raw: &str) {
+        let h = rev_hash(raw);
+        if let Some(v) = self.entries.get_mut(id) {
+            if v.last().map(|(rh, _)| *rh != h).unwrap_or(true) {
+                v.push((h, raw.to_string()));
+                if v.len() > HISTORY_MAX_REVS {
+                    v.remove(0);
+                }
+            }
+            return;
+        }
+        if self.order.len() >= HISTORY_MAX_FILES {
+            if let Some(old) = self.order.pop_front() {
+                self.entries.remove(&old);
+            }
+        }
+        self.order.push_back(id.to_string());
+        self.entries.insert(id.to_string(), vec![(h, raw.to_string())]);
+    }
+
+    fn find(&self, id: &str, rev_hex: &str) -> Option<String> {
+        let target = u64::from_str_radix(rev_hex, 16).ok()?;
+        self.entries.get(id)?.iter().rev().find(|(h, _)| *h == target).map(|(_, s)| s.clone())
     }
 }
 
@@ -85,129 +109,90 @@ pub struct Occ<'a> {
 
 pub struct Store {
     pub root: PathBuf,
-    pub items: HashMap<String, Item>,
+    pub items: HashMap<Arc<str>, Item>,
     pub calendars: BTreeMap<String, Calendar>,
     pub subs: HashMap<String, Vec<Event>>,
     pub sub_mtime: HashMap<String, SystemTime>,
     pub conflicts: Vec<String>,
     pub local: Tz,
     zones: HashMap<String, Option<Tz>>,
+    pub time_index: TimeIndex,
+    intern: Interner,
     pub version: u64,
     changelog: Vec<(u64, String)>,
-    history: HashMap<String, Vec<String>>,
-    undo: Vec<Op>,
-    redo: Vec<Op>,
+    history: Mutex<HistoryCache>,
+    pub(crate) undo: Vec<Op>,
+    pub(crate) redo: Vec<Op>,
     /// Journal d'annulation persistant (propre à la machine, hors du dossier synchronisé).
     pub journal: Option<PathBuf>,
-}
-
-fn is_conflict_name(name: &str) -> bool {
-    name.contains(".sync-conflict-") || name.contains(".agenda-conflict-")
-}
-
-fn skip_name(name: &str) -> bool {
-    name.starts_with('.') || name.starts_with('~') || name.ends_with(".tmp") || name.ends_with('~')
-}
-
-/// Fichier d'origine d'un fichier de conflit.
-pub fn conflict_original(rel: &str) -> Option<String> {
-    let (dir, name) = rel.rsplit_once('/').map(|(d, n)| (format!("{d}/"), n)).unwrap_or((String::new(), rel));
-    let i = name.find(".sync-conflict-").or_else(|| name.find(".agenda-conflict-"))?;
-    let ext = name.rsplit_once('.').map(|(_, e)| e).unwrap_or("md");
-    Some(format!("{dir}{}.{ext}", &name[..i]))
-}
-
-/// Écriture atomique : `.syncthing.<nom>.tmp` (ignoré par Syncthing), fsync, renommage.
-pub fn atomic_write(path: &Path, content: &[u8]) -> Result<(), String> {
-    let dir = path.parent().ok_or("chemin sans dossier parent")?;
-    fs::create_dir_all(dir).map_err(|e| format!("création de {} : {e}", dir.display()))?;
-    let name = path.file_name().and_then(|n| n.to_str()).ok_or("nom de fichier invalide")?;
-    let tmp = dir.join(format!(".syncthing.{name}.{}.tmp", std::process::id()));
-    let res = (|| -> std::io::Result<()> {
-        let mut f = fs::File::create(&tmp)?;
-        f.write_all(content)?;
-        f.sync_all()?;
-        drop(f);
-        fs::rename(&tmp, path)?;
-        // rend le renommage durable
-        if let Ok(d) = fs::File::open(dir) {
-            let _ = d.sync_all();
-        }
-        Ok(())
-    })();
-    if res.is_err() {
-        let _ = fs::remove_file(&tmp);
-    }
-    res.map_err(|e| format!("écriture de {} : {e}", path.display()))
-}
-
-fn walk(root: &Path, rel: &str, out: &mut Vec<String>, conflicts: &mut Vec<String>) {
-    let Ok(rd) = fs::read_dir(root.join(rel)) else { return };
-    for e in rd.flatten() {
-        let name = e.file_name().to_string_lossy().to_string();
-        if skip_name(&name) {
-            continue;
-        }
-        let r = format!("{rel}/{name}");
-        let Ok(ft) = e.file_type() else { continue };
-        if ft.is_dir() {
-            walk(root, &r, out, conflicts);
-        } else if name.ends_with(".md") {
-            if is_conflict_name(&name) {
-                conflicts.push(r);
-            } else {
-                out.push(r);
-            }
-        }
-    }
 }
 
 fn now_local_string(local: &Tz) -> String {
     local.to_local(crate::date::now_utc()).to_string()
 }
 
-fn ts_compact(local: &Tz) -> String {
+pub(crate) fn ts_compact(local: &Tz) -> String {
     let dt = local.to_local(crate::date::now_utc());
     format!("{}-{:02}{:02}{:02}", dt.date.compact(), dt.hour(), dt.minute(), dt.sec % 60)
 }
 
-pub fn parse_item(id: &str, raw: String, mtime: Option<SystemTime>, len: u64) -> Item {
-    let doc = Doc::parse(&raw);
-    let kind = if !doc.had_front_matter {
-        Kind::Invalid("pas d'en-tête YAML".into())
-    } else if id.starts_with("events/") {
-        match Event::from_doc(id, &doc) {
-            Ok(e) => Kind::Event(Box::new(e)),
-            Err(m) => Kind::Invalid(m),
+pub fn parse_item_with(
+    id: Arc<str>,
+    raw: &str,
+    mtime: Option<SystemTime>,
+    len: u64,
+    intern: Option<&mut Interner>,
+) -> Item {
+    let rev = rev_hash(raw);
+    let kind = if let Some(fast) = FastDoc::parse(raw) {
+        if id.starts_with("events/") {
+            match Event::from_fast(Arc::clone(&id), &fast, intern) {
+                Ok(e) => Kind::Event(Box::new(e)),
+                Err(m) => Kind::Invalid(m.into_boxed_str()),
+            }
+        } else {
+            match Task::from_fast(Arc::clone(&id), &fast, intern) {
+                Ok(t) => Kind::Task(Box::new(t)),
+                Err(m) => Kind::Invalid(m.into_boxed_str()),
+            }
         }
     } else {
-        match Task::from_doc(id, &doc) {
-            Ok(t) => Kind::Task(Box::new(t)),
-            Err(m) => Kind::Invalid(m),
+        let doc = Doc::parse(raw);
+        if !doc.had_front_matter {
+            Kind::Invalid(Box::from("pas d'en-tête YAML"))
+        } else if id.starts_with("events/") {
+            match Event::from_doc_with(Arc::clone(&id), &doc, intern) {
+                Ok(e) => Kind::Event(Box::new(e)),
+                Err(m) => Kind::Invalid(m.into_boxed_str()),
+            }
+        } else {
+            match Task::from_doc_with(Arc::clone(&id), &doc, intern) {
+                Ok(t) => Kind::Task(Box::new(t)),
+                Err(m) => Kind::Invalid(m.into_boxed_str()),
+            }
         }
     };
-    Item { id: id.to_string(), rev: rev_of(&raw), raw, mtime, len, kind }
+    Item { rev, mtime, len, kind }
 }
 
-fn read_item(root: &Path, rel: &str) -> Option<Item> {
+pub fn parse_item(id: &str, raw: String, mtime: Option<SystemTime>, len: u64) -> Item {
+    parse_item_with(Arc::from(id), &raw, mtime, len, None)
+}
+
+/// Lecture optimisée en un seul `open` + `fstat` + `read_to_string` pré-alloué.
+fn read_item_with(root: &Path, rel: &str, intern: &mut Interner, buf: &mut String) -> Option<(Arc<str>, Item)> {
     let p = root.join(rel);
-    let meta = fs::metadata(&p).ok()?;
-    let raw = fs::read_to_string(&p).ok()?;
-    Some(parse_item(rel, raw, meta.modified().ok(), meta.len()))
-}
-
-/// Vérifie qu'un identifiant désigne bien un fichier de l'agenda (pas d'évasion du dossier).
-pub fn check_id(id: &str) -> Result<(), String> {
-    let ok = (id.starts_with("events/") || id.starts_with("tasks/") || id.starts_with("calendars/"))
-        && id.ends_with(".md")
-        && !id.split('/').any(|c| c.is_empty() || c == ".." || c == "." || c.starts_with('.'))
-        && !id.contains('\\')
-        && !id.contains('\0');
-    if ok {
-        Ok(())
-    } else {
-        Err(format!("identifiant invalide : {id}"))
+    let mut f = fs::File::open(&p).ok()?;
+    let meta = f.metadata().ok()?;
+    let len = meta.len();
+    buf.clear();
+    if buf.capacity() < len as usize {
+        buf.reserve(len as usize - buf.capacity());
     }
+    f.read_to_string(buf).ok()?;
+    let id: Arc<str> = Arc::from(rel);
+    let item = parse_item_with(Arc::clone(&id), buf, meta.modified().ok(), len, Some(intern));
+    Some((id, item))
 }
 
 impl Store {
@@ -257,9 +242,11 @@ impl Store {
             conflicts: vec![],
             local,
             zones: HashMap::new(),
+            time_index: TimeIndex::default(),
+            intern: Interner::default(),
             version: 1,
             changelog: vec![],
-            history: HashMap::new(),
+            history: Mutex::new(HistoryCache::default()),
             undo: vec![],
             redo: vec![],
             journal: None,
@@ -273,34 +260,59 @@ impl Store {
         let mut conflicts = Vec::new();
         walk(&self.root, "events", &mut files, &mut conflicts);
         walk(&self.root, "tasks", &mut files, &mut conflicts);
-        let root = self.root.clone();
+        let root = &self.root;
         let threads = std::thread::available_parallelism().map(|n| n.get()).unwrap_or(2).clamp(1, 8);
         let chunk = files.len().div_ceil(threads).max(64);
-        let items: Vec<Item> = std::thread::scope(|sc| {
+        let parsed: Vec<(Arc<str>, Item)> = std::thread::scope(|sc| {
             let handles: Vec<_> = files
                 .chunks(chunk)
                 .map(|c| {
-                    let root = &root;
-                    sc.spawn(move || c.iter().filter_map(|rel| read_item(root, rel)).collect::<Vec<_>>())
+                    sc.spawn(move || {
+                        let mut intern = Interner::default();
+                        let mut buf = String::with_capacity(512);
+                        let mut out = Vec::with_capacity(c.len());
+                        for rel in c {
+                            if let Some(pair) = read_item_with(root, rel, &mut intern, &mut buf) {
+                                out.push(pair);
+                            }
+                        }
+                        out
+                    })
                 })
                 .collect();
-            handles.into_iter().flat_map(|h| h.join().unwrap_or_default()).collect()
+            let mut all = Vec::with_capacity(files.len());
+            for h in handles {
+                if let Ok(v) = h.join() {
+                    all.extend(v);
+                }
+            }
+            all
         });
-        self.items = items.into_iter().map(|i| (i.id.clone(), i)).collect();
+        self.items = HashMap::with_capacity(parsed.len());
+        self.time_index.clear();
+        for (id, item) in parsed {
+            if let Kind::Event(e) = &item.kind {
+                self.time_index.insert(e);
+                if let Some(z) = e.tz() {
+                    if !self.zones.contains_key(z) {
+                        self.zones.insert(z.to_string(), Tz::load(z));
+                    }
+                }
+            }
+            self.items.insert(id, item);
+        }
         self.items.shrink_to_fit();
         conflicts.sort();
         self.conflicts = conflicts;
         self.load_calendars();
-        let ids: Vec<String> = self.items.keys().cloned().collect();
-        for id in ids {
-            self.resolve_zone_of(&id);
-        }
     }
 
     fn resolve_zone_of(&mut self, id: &str) {
         if let Some(Item { kind: Kind::Event(e), .. }) = self.items.get(id) {
-            if let Some(z) = e.tz.clone() {
-                self.zones.entry(z.clone()).or_insert_with(|| Tz::load(&z));
+            if let Some(z) = e.tz() {
+                if !self.zones.contains_key(z) {
+                    self.zones.insert(z.to_string(), Tz::load(z));
+                }
             }
         }
     }
@@ -343,6 +355,7 @@ impl Store {
         if let Ok(m) = fs::metadata(&p).and_then(|m| m.modified()) {
             self.sub_mtime.insert(name.to_string(), m);
         }
+        let cal_arc = self.intern.str(name);
         let mut evs = Vec::new();
         for (i, j) in crate::ical::parse(&text).into_iter().enumerate() {
             if j.get("kind").as_str() != Some("event") {
@@ -354,12 +367,14 @@ impl Store {
                     let _ = set_field(&mut doc, k, v);
                 }
             }
-            let id = format!("sub:{name}/{i}");
-            if let Ok(mut e) = Event::from_doc(&id, &doc) {
-                e.calendar = Some(name.to_string());
+            let id: Arc<str> = Arc::from(format!("sub:{name}/{i}"));
+            if let Ok(mut e) = Event::from_doc_with(id, &doc, Some(&mut self.intern)) {
+                e.calendar = Some(Arc::clone(&cal_arc));
                 e.readonly = true;
-                if let Some(z) = e.tz.clone() {
-                    self.zones.entry(z.clone()).or_insert_with(|| Tz::load(&z));
+                if let Some(z) = e.tz() {
+                    if !self.zones.contains_key(z) {
+                        self.zones.insert(z.to_string(), Tz::load(z));
+                    }
                 }
                 evs.push(e);
             }
@@ -399,7 +414,7 @@ impl Store {
     pub fn event(&self, id: &str) -> Option<&Event> {
         if let Some(rest) = id.strip_prefix("sub:") {
             let (name, _) = rest.split_once('/')?;
-            return self.subs.get(name)?.iter().find(|e| e.id == id);
+            return self.subs.get(name)?.iter().find(|e| e.id.as_ref() == id);
         }
         match &self.items.get(id)?.kind {
             Kind::Event(e) => Some(e),
@@ -417,9 +432,9 @@ impl Store {
     pub fn invalid(&self) -> Vec<(&str, &str)> {
         let mut v: Vec<(&str, &str)> = self
             .items
-            .values()
-            .filter_map(|i| match &i.kind {
-                Kind::Invalid(m) => Some((i.id.as_str(), m.as_str())),
+            .iter()
+            .filter_map(|(id, i)| match &i.kind {
+                Kind::Invalid(m) => Some((id.as_ref(), m.as_ref())),
                 _ => None,
             })
             .collect();
@@ -427,14 +442,23 @@ impl Store {
         v
     }
 
+    /// Lit le contenu brut d'un fichier sur disque et le mémorise dans le cache LRU de fusion.
+    pub fn read_raw(&self, rel: &str) -> Option<String> {
+        let raw = self.read_disk(rel)?;
+        self.remember(rel, &raw);
+        Some(raw)
+    }
+
     /// Occurrences dont l'intervalle croise `[from, to)` (heures murales locales).
-    pub fn occurrences(&self, from: DateTime, to: DateTime) -> Vec<Occ<'_>> {
+    /// Utilise l'index temporel par mois pour ne visiter que les événements candidats.
+    pub fn occurrences<'a>(&'a self, from: DateTime, to: DateTime) -> Vec<Occ<'a>> {
         let fu = self.local.to_utc(from);
         let tu = self.local.to_utc(to);
         let utc = Tz::utc();
-        let mut out = Vec::new();
+        let mut out: Vec<Occ<'a>> = Vec::new();
         let (fw, tw) = (from.secs() - 2 * DAY, to.secs() + 2 * DAY);
-        for ev in self.all_events() {
+
+        let mut check_event = |ev: &'a Event| {
             // préfiltre en heure murale (les décalages horaires restent sous 26 h) :
             // évite tout calcul de fuseau pour les événements ponctuels hors fenêtre
             if ev.repeat.is_none() {
@@ -443,17 +467,17 @@ impl Store {
                     Some(When::Local(e)) => e.secs(),
                     Some(When::Utc(t)) => t,
                     Some(When::Date(d)) => d.add_days(1).midnight().secs(),
-                    None => ws + ev.duration.unwrap_or(DAY).max(DAY),
+                    None => ws + ev.duration().unwrap_or(DAY).max(DAY),
                 };
                 if ws > tw || we.max(ws) < fw {
-                    continue;
+                    return;
                 }
             }
-            let zone = self.zone(ev.tz.as_deref());
+            let zone = self.zone(ev.tz());
             let wzone = if matches!(ev.start, When::Utc(_)) { &utc } else { zone };
             let dur = ev.duration_secs(zone);
             if ev.all_day() {
-                let When::Date(sd) = ev.start else { continue };
+                let When::Date(sd) = ev.start else { return };
                 let ndays = (dur / DAY).max(1);
                 let mut push = |d: Date, key: Option<String>| {
                     let last_excl = d.add_days(ndays);
@@ -479,15 +503,16 @@ impl Store {
                             None,
                             5000,
                         );
+                        let except = ev.except();
                         for o in occs {
-                            if ev.except.iter().any(|x| except_matches(*x, o, wzone)) {
+                            if except.iter().any(|x| except_matches(*x, o, wzone)) {
                                 continue;
                             }
                             push(o.date, Some(o.date.to_string()));
                         }
                     }
                 }
-                continue;
+                return;
             }
             match &ev.repeat {
                 None => {
@@ -512,8 +537,9 @@ impl Store {
                         Some(When::Utc(t)) => Some(wzone.to_local(t)),
                         _ => None,
                     };
+                    let except = ev.except();
                     for o in r.between(ev.wall_start(), wf, wt, until, 5000) {
-                        if ev.except.iter().any(|x| except_matches(*x, o, wzone)) {
+                        if except.iter().any(|x| except_matches(*x, o, wzone)) {
                             continue;
                         }
                         let s = wzone.to_utc(o);
@@ -532,18 +558,29 @@ impl Store {
                     }
                 }
             }
+        };
+
+        self.time_index.candidates(from.date, to.date, |id| {
+            if let Some(Item { kind: Kind::Event(ev), .. }) = self.items.get(id) {
+                check_event(ev);
+            }
+        });
+        for ev in self.subs.values().flatten() {
+            check_event(ev);
         }
-        out.sort_by(|a, b| (!a.all_day, a.start_utc, &a.ev.title).cmp(&(!b.all_day, b.start_utc, &b.ev.title)));
+        out.sort_by(|a, b| {
+            (!a.all_day, a.start_utc, a.ev.title.as_ref()).cmp(&(!b.all_day, b.start_utc, b.ev.title.as_ref()))
+        });
         out
     }
 
     // ------------------------------------------------------------ écriture
 
-    fn read_disk(&self, rel: &str) -> Option<String> {
+    pub(crate) fn read_disk(&self, rel: &str) -> Option<String> {
         fs::read_to_string(self.root.join(rel)).ok()
     }
 
-    fn bump(&mut self, id: &str) {
+    pub(crate) fn bump(&mut self, id: &str) {
         self.version += 1;
         self.changelog.push((self.version, id.to_string()));
         if self.changelog.len() > 2000 {
@@ -565,13 +602,36 @@ impl Store {
         Some(ids)
     }
 
-    fn remember(&mut self, id: &str, raw: &str) {
-        let h = self.history.entry(id.to_string()).or_default();
-        if h.last().map(|l| l != raw).unwrap_or(true) {
-            h.push(raw.to_string());
-            if h.len() > 8 {
-                h.remove(0);
+    pub(crate) fn remember(&self, id: &str, raw: &str) {
+        if let Ok(mut h) = self.history.lock() {
+            h.remember(id, raw);
+        }
+    }
+
+    pub(crate) fn find_history(&self, id: &str, rev_hex: &str) -> Option<String> {
+        self.history.lock().ok()?.find(id, rev_hex)
+    }
+
+    fn insert_item(&mut self, id: Arc<str>, item: Item) {
+        if let Some(old) = self.items.remove(&id) {
+            if let Kind::Event(ev) = &old.kind {
+                self.time_index.remove(ev);
             }
+        }
+        if let Kind::Event(ev) = &item.kind {
+            self.time_index.insert(ev);
+        }
+        self.items.insert(id, item);
+    }
+
+    fn remove_item(&mut self, rel: &str) -> bool {
+        if let Some(old) = self.items.remove(rel) {
+            if let Kind::Event(ev) = &old.kind {
+                self.time_index.remove(ev);
+            }
+            true
+        } else {
+            false
         }
     }
 
@@ -580,14 +640,16 @@ impl Store {
             self.load_calendars();
         } else {
             let meta = fs::metadata(self.root.join(rel)).ok();
-            let item = parse_item(
-                rel,
-                content.to_string(),
+            let id: Arc<str> = Arc::from(rel);
+            let item = parse_item_with(
+                Arc::clone(&id),
+                content,
                 meta.as_ref().and_then(|m| m.modified().ok()),
                 meta.map(|m| m.len()).unwrap_or(0),
+                Some(&mut self.intern),
             );
             self.remember(rel, content);
-            self.items.insert(rel.to_string(), item);
+            self.insert_item(id, item);
             self.resolve_zone_of(rel);
         }
         self.bump(rel);
@@ -631,163 +693,13 @@ impl Store {
         }
         fs::rename(&src, &dst).map_err(|e| format!("déplacement vers la corbeille : {e}"))?;
         op.changes.push(Change { path: rel.into(), before, after: None });
-        self.items.remove(rel);
+        self.remove_item(rel);
         self.conflicts.retain(|c| c != rel);
         if rel.starts_with("calendars/") {
             self.load_calendars();
         }
         self.bump(rel);
         Ok(())
-    }
-
-    pub fn commit(&mut self, op: Op) {
-        if !op.changes.is_empty() {
-            self.load_journal();
-            self.undo.push(op);
-            if self.undo.len() > 100 {
-                self.undo.remove(0);
-            }
-            self.redo.clear();
-            self.save_journal();
-        }
-    }
-
-    pub fn load_journal(&mut self) {
-        let Some(p) = &self.journal else { return };
-        let Ok(text) = fs::read_to_string(p) else { return };
-        let Ok(j) = Json::parse(&text) else { return };
-        if j.get("root").as_str() != Some(&*self.root.to_string_lossy()) {
-            return;
-        }
-        let ops = |k: &str| -> Vec<Op> {
-            j.get(k)
-                .as_arr()
-                .iter()
-                .map(|o| Op {
-                    label: o.get("label").str_or("").to_string(),
-                    changes: o
-                        .get("changes")
-                        .as_arr()
-                        .iter()
-                        .map(|c| Change {
-                            path: c.get("path").str_or("").to_string(),
-                            before: c.get("before").as_str().map(str::to_string),
-                            after: c.get("after").as_str().map(str::to_string),
-                        })
-                        .collect(),
-                })
-                .filter(|o: &Op| o.changes.iter().all(|c| check_id(&c.path).is_ok() || is_conflict_name(&c.path)))
-                .collect()
-        };
-        self.undo = ops("undo");
-        self.redo = ops("redo");
-    }
-
-    fn save_journal(&self) {
-        let Some(p) = &self.journal else { return };
-        let ser = |v: &[Op]| -> Json {
-            // on ne journalise pas les très grosses opérations (import massif)
-            let keep = v.iter().filter(|o| {
-                o.changes
-                    .iter()
-                    .map(|c| c.before.as_ref().map_or(0, |b| b.len()) + c.after.as_ref().map_or(0, |a| a.len()))
-                    .sum::<usize>()
-                    < 4 << 20
-            });
-            Json::Arr(
-                keep.map(|o| {
-                    Json::obj().set("label", o.label.as_str()).set(
-                        "changes",
-                        Json::Arr(
-                            o.changes
-                                .iter()
-                                .map(|c| {
-                                    Json::obj()
-                                        .set("path", c.path.as_str())
-                                        .set("before", c.before.clone())
-                                        .set("after", c.after.clone())
-                                })
-                                .collect(),
-                        ),
-                    )
-                })
-                .collect(),
-            )
-        };
-        let j = Json::obj()
-            .set("root", self.root.to_string_lossy().to_string())
-            .set("undo", ser(&self.undo))
-            .set("redo", ser(&self.redo));
-        if let Some(d) = p.parent() {
-            let _ = fs::create_dir_all(d);
-        }
-        let _ = atomic_write(p, j.to_string().as_bytes());
-    }
-
-    fn replay(&mut self, op: Op) -> Result<Op, (Op, String)> {
-        for c in &op.changes {
-            if self.read_disk(&c.path) != c.after {
-                let m =
-                    format!("« {} » a été modifié depuis : annulation impossible sans écraser ce changement", c.path);
-                return Err((op, m));
-            }
-        }
-        let mut inverse = Op::new(&op.label);
-        for c in op.changes.iter().rev() {
-            let r = match &c.before {
-                Some(b) => self.write(&c.path, b, &mut inverse),
-                None => self.trash(&c.path, &mut inverse),
-            };
-            if let Err(e) = r {
-                return Err((op, e));
-            }
-        }
-        inverse.changes.reverse();
-        Ok(inverse)
-    }
-
-    pub fn undo(&mut self) -> Result<String, String> {
-        self.load_journal();
-        let op = self.undo.pop().ok_or("rien à annuler")?;
-        let r = match self.replay(op) {
-            Ok(inv) => {
-                let l = inv.label.clone();
-                self.redo.push(inv);
-                Ok(l)
-            }
-            Err((op, m)) => {
-                self.undo.push(op);
-                Err(m)
-            }
-        };
-        self.save_journal();
-        r
-    }
-
-    pub fn redo(&mut self) -> Result<String, String> {
-        self.load_journal();
-        let op = self.redo.pop().ok_or("rien à rétablir")?;
-        let r = match self.replay(op) {
-            Ok(inv) => {
-                let l = inv.label.clone();
-                self.undo.push(inv);
-                Ok(l)
-            }
-            Err((op, m)) => {
-                self.redo.push(op);
-                Err(m)
-            }
-        };
-        self.save_journal();
-        r
-    }
-
-    pub fn undo_label(&self) -> Option<&str> {
-        self.undo.last().map(|o| o.label.as_str())
-    }
-
-    pub fn redo_label(&self) -> Option<&str> {
-        self.redo.last().map(|o| o.label.as_str())
     }
 
     /// Chemin libre pour un nouvel élément.
@@ -804,7 +716,7 @@ impl Store {
         let mut n = 1;
         loop {
             let rel = if n == 1 { format!("{dir}/{slug}.md") } else { format!("{dir}/{slug}-{n}.md") };
-            if !self.items.contains_key(&rel) && !self.root.join(&rel).exists() {
+            if !self.items.contains_key(rel.as_str()) && !self.root.join(&rel).exists() {
                 return rel;
             }
             n += 1;
@@ -857,60 +769,6 @@ impl Store {
         Ok(rel)
     }
 
-    /// Modifie des champs avec fusion à trois voies.
-    /// Retourne la nouvelle révision et la liste des champs en conflit (version externe conservée).
-    pub fn update(
-        &mut self,
-        id: &str,
-        patch: &Json,
-        base_rev: Option<&str>,
-        op: &mut Op,
-    ) -> Result<(String, Vec<String>), String> {
-        check_id(id)?;
-        let disk = self.read_disk(id).ok_or_else(|| format!("{id} n'existe plus (supprimé ou renommé entre-temps)"))?;
-        let theirs = Doc::parse(&disk);
-        let base_raw = match base_rev {
-            Some(r) if r == rev_of(&disk) => disk.clone(),
-            Some(r) => self
-                .history
-                .get(id)
-                .and_then(|h| h.iter().rev().find(|x| rev_of(x) == r).cloned())
-                .or_else(|| self.items.get(id).map(|i| i.raw.clone()))
-                .unwrap_or_else(|| disk.clone()),
-            None => disk.clone(),
-        };
-        let base = Doc::parse(&base_raw);
-        let mut merged = theirs.clone();
-        let mut ours_full = base.clone();
-        let mut conflicts = Vec::new();
-        for (k, v) in patch.as_obj() {
-            if matches!(k.as_ref(), "id" | "rev" | "kind") {
-                continue;
-            }
-            let mut probe = base.clone();
-            set_field(&mut probe, k, v)?;
-            set_field(&mut ours_full, k, v)?;
-            let b = field_repr(&base, k);
-            let t = field_repr(&theirs, k);
-            let o = field_repr(&probe, k);
-            if t != b && t != o {
-                conflicts.push(k.to_string());
-            } else {
-                set_field(&mut merged, k, v)?;
-            }
-        }
-        let text = merged.to_text();
-        validate(id, &merged)?;
-        self.write(id, &text, op)?;
-        if !conflicts.is_empty() {
-            let (dir, name) = id.rsplit_once('/').unwrap_or(("", id));
-            let stem = name.strip_suffix(".md").unwrap_or(name);
-            let cpath = format!("{dir}/{stem}.agenda-conflict-{}.md", ts_compact(&self.local));
-            self.write(&cpath, &ours_full.to_text(), op)?;
-        }
-        Ok((rev_of(&text), conflicts))
-    }
-
     /// Détache une occurrence d'une série : ajoute l'exception et crée un événement séparé.
     pub fn detach(&mut self, id: &str, key: &str, patch: &Json, op: &mut Op) -> Result<String, String> {
         let ev = self.event(id).ok_or_else(|| format!("{id} : événement introuvable"))?.clone();
@@ -918,13 +776,13 @@ impl Store {
             return Err("abonnement en lecture seule".into());
         }
         let occ = When::parse(key).ok_or("occurrence invalide")?;
-        let zone = self.zone(ev.tz.as_deref()).clone();
+        let zone = self.zone(ev.tz()).clone();
         let dur = ev.duration_secs(&zone);
-        let mut ex: Vec<String> = ev.except.iter().map(|w| w.to_file_string()).collect();
+        let mut ex: Vec<String> = ev.except().iter().map(|w| w.to_file_string()).collect();
         ex.push(occ.to_file_string());
         self.update(id, &Json::obj().set("except", ex), None, op)?;
-        let item = self.items.get(id).ok_or("élément disparu")?;
-        let mut doc = Doc::parse(&item.raw);
+        let raw = self.read_disk(id).ok_or("élément disparu")?;
+        let mut doc = Doc::parse(&raw);
         for k in ["repeat", "rrule", "except", "uid"] {
             doc.remove(k);
         }
@@ -996,80 +854,6 @@ impl Store {
         Ok(Json::obj().set("repeated", false))
     }
 
-    // ------------------------------------------------------------ conflits
-
-    pub fn conflict_list(&self) -> Vec<Json> {
-        let mut out = Vec::new();
-        for c in &self.conflicts {
-            let orig = conflict_original(c).unwrap_or_default();
-            let a = self.read_disk(&orig);
-            let b = self.read_disk(c).unwrap_or_default();
-            let da = Doc::parse(a.as_deref().unwrap_or(""));
-            let db = Doc::parse(&b);
-            let mut keys: Vec<String> = da.keys().chain(db.keys()).map(str::to_string).collect();
-            keys.sort();
-            keys.dedup();
-            keys.push("body".into());
-            let fields: Vec<Json> = keys
-                .iter()
-                .filter(|k| field_repr(&da, k) != field_repr(&db, k))
-                .map(|k| {
-                    let val = |d: &Doc| {
-                        if k == "body" {
-                            Json::from(d.body.clone())
-                        } else {
-                            Json::from(d.str(k).or_else(|| d.raw(k).map(|r| r.trim().to_string())))
-                        }
-                    };
-                    Json::obj().set("field", k.as_str()).set("original", val(&da)).set("conflict", val(&db))
-                })
-                .collect();
-            out.push(
-                Json::obj()
-                    .set("path", c.as_str())
-                    .set("original", orig.as_str())
-                    .set("original_exists", a.is_some())
-                    .set("title", da.str("title").or_else(|| db.str("title")))
-                    .set("source", if c.contains(".sync-conflict-") { "syncthing" } else { "agenda" })
-                    .set("fields", fields),
-            );
-        }
-        out
-    }
-
-    /// `keep` : "original", "conflict", ou un objet {champ: "original"|"conflict"}.
-    pub fn conflict_resolve(&mut self, path: &str, keep: &Json, op: &mut Op) -> Result<(), String> {
-        if !self.conflicts.iter().any(|c| c == path) {
-            return Err(format!("{path} n'est pas un conflit connu"));
-        }
-        let orig = conflict_original(path).ok_or("nom de conflit invalide")?;
-        check_id(&orig)?;
-        let theirs = self.read_disk(path).ok_or("fichier de conflit introuvable")?;
-        match keep {
-            Json::Str(s) if s == "original" => {}
-            Json::Str(s) if s == "conflict" => {
-                self.write(&orig, &theirs, op)?;
-            }
-            Json::Obj(fields) => {
-                let mut doc = Doc::parse(&self.read_disk(&orig).unwrap_or_default());
-                let other = Doc::parse(&theirs);
-                for (k, v) in fields {
-                    if v.as_str() == Some("conflict") {
-                        if k == "body" {
-                            doc.body = other.body.clone();
-                        } else {
-                            doc.set_raw(k, other.raw(k));
-                        }
-                    }
-                }
-                self.write(&orig, &doc.to_text(), op)?;
-            }
-            _ => return Err("keep : « original », « conflict » ou choix par champ".into()),
-        }
-        self.trash(path, op)?;
-        Ok(())
-    }
-
     // ------------------------------------------------------------ changements externes
 
     /// Relit les fichiers indiqués (chemins relatifs). Retourne les identifiants modifiés.
@@ -1093,7 +877,6 @@ impl Store {
                 continue;
             }
             if !name.ends_with(".md") {
-                // un dossier créé ou supprimé : on rescanne
                 changed.extend(self.rescan());
                 continue;
             }
@@ -1112,22 +895,37 @@ impl Store {
                 changed.push(rel.clone());
                 continue;
             }
-            match read_item(&self.root, rel) {
-                Some(item) => {
-                    if self.items.get(rel).map(|i| i.rev == item.rev).unwrap_or(false) {
-                        if let Some(i) = self.items.get_mut(rel) {
-                            i.mtime = item.mtime;
+            let p = self.root.join(rel);
+            match fs::File::open(&p).and_then(|mut f| {
+                let meta = f.metadata()?;
+                let mut raw = String::with_capacity(meta.len() as usize);
+                f.read_to_string(&mut raw)?;
+                Ok((meta, raw))
+            }) {
+                Ok((meta, raw)) => {
+                    let rev = rev_hash(&raw);
+                    if self.items.get(rel.as_str()).map(|i| i.rev == rev).unwrap_or(false) {
+                        if let Some(i) = self.items.get_mut(rel.as_str()) {
+                            i.mtime = meta.modified().ok();
                         }
                         continue;
                     }
-                    self.remember(rel, &item.raw);
-                    self.items.insert(rel.clone(), item);
+                    let id: Arc<str> = Arc::from(rel.as_str());
+                    let item = parse_item_with(
+                        Arc::clone(&id),
+                        &raw,
+                        meta.modified().ok(),
+                        meta.len(),
+                        Some(&mut self.intern),
+                    );
+                    self.remember(rel, &raw);
+                    self.insert_item(id, item);
                     self.resolve_zone_of(rel);
                     self.bump(rel);
                     changed.push(rel.clone());
                 }
-                None => {
-                    if self.items.remove(rel).is_some() {
+                Err(_) => {
+                    if self.remove_item(rel) {
                         self.bump(rel);
                         changed.push(rel.clone());
                     }
@@ -1152,13 +950,13 @@ impl Store {
         for f in &files {
             let meta = fs::metadata(self.root.join(f)).ok();
             let (mt, len) = (meta.as_ref().and_then(|m| m.modified().ok()), meta.map(|m| m.len()).unwrap_or(0));
-            match self.items.get(f) {
+            match self.items.get(f.as_str()) {
                 Some(i) if i.mtime == mt && i.len == len => {}
                 _ => todo.push(f.clone()),
             }
         }
-        let present: std::collections::HashSet<&String> = files.iter().collect();
-        todo.extend(self.items.keys().filter(|k| !present.contains(k)).cloned());
+        let present: std::collections::HashSet<&str> = files.iter().map(String::as_str).collect();
+        todo.extend(self.items.keys().filter(|k| !present.contains(k.as_ref())).map(|k| k.to_string()));
         conflicts.sort();
         let cal_conf: Vec<String> = self.conflicts.iter().filter(|c| c.starts_with("calendars/")).cloned().collect();
         conflicts.extend(cal_conf);
@@ -1196,143 +994,6 @@ fn except_matches(x: When, occ: DateTime, wzone: &Tz) -> bool {
         When::Local(dt) => dt == occ,
         When::Utc(t) => wzone.to_utc(occ) == t,
     }
-}
-
-fn field_repr(d: &Doc, k: &str) -> Option<String> {
-    if k == "body" {
-        return Some(d.body.clone());
-    }
-    d.raw(k).map(|r| r.trim_end().to_string())
-}
-
-fn validate(id: &str, doc: &Doc) -> Result<(), String> {
-    if id.starts_with("events/") {
-        Event::from_doc(id, doc).map(|_| ())
-    } else if id.starts_with("tasks/") {
-        Task::from_doc(id, doc).map(|_| ())
-    } else {
-        Ok(())
-    }
-}
-
-/// Écrit un champ dans un en-tête, avec validation et normalisation.
-pub fn set_field(doc: &mut Doc, k: &str, v: &Json) -> Result<(), String> {
-    if k.is_empty() || k.contains([':', '\n', '#']) || k.starts_with(['-', ' ']) {
-        return Err(format!("nom de champ invalide : {k:?}"));
-    }
-    if v.is_null() {
-        if k == "body" {
-            doc.body.clear();
-        } else {
-            doc.remove(k);
-        }
-        return Ok(());
-    }
-    match k {
-        "body" => {
-            let mut b = v.as_str().unwrap_or_default().to_string();
-            if !b.is_empty() && !b.ends_with('\n') {
-                b.push('\n');
-            }
-            doc.body = b;
-        }
-        "start" | "end" | "due" | "done_at" => {
-            let s = v.as_str().ok_or_else(|| format!("{k} : texte attendu"))?;
-            if s.trim().is_empty() {
-                doc.remove(k);
-            } else {
-                let w = When::parse(s).ok_or_else(|| format!("{k} : date illisible « {s} »"))?;
-                doc.set_plain(k, &w.to_file_string());
-            }
-        }
-        "repeat" => {
-            let s = v.as_str().ok_or("repeat : texte attendu")?;
-            if s.trim().is_empty() {
-                doc.remove(k);
-            } else {
-                let r = RRule::parse(s)?;
-                doc.set_str(k, &r.to_rule_string());
-            }
-        }
-        "status" => {
-            let s = v.as_str().ok_or("status : texte attendu")?.trim().to_lowercase();
-            if !STATUSES.contains(&s.as_str()) && !matches!(s.as_str(), "confirmed" | "tentative") {
-                return Err(format!("status inconnu : {s}"));
-            }
-            doc.set_str(k, &s);
-        }
-        "priority" => {
-            let s = v.as_str().ok_or("priority : texte attendu")?;
-            if s.trim().is_empty() {
-                doc.remove(k);
-            } else {
-                doc.set_str(k, &normalize_priority(s));
-            }
-        }
-        "duration" => {
-            let s = match v {
-                Json::Num(n) => format!("{}m", *n as i64),
-                _ => v.as_str().unwrap_or_default().to_string(),
-            };
-            let d = crate::date::parse_duration(&s).ok_or("duration illisible")?;
-            doc.set_plain(k, &crate::date::format_duration(d));
-        }
-        "alarm" => match v {
-            Json::Str(s) if matches!(s.trim().to_lowercase().as_str(), "none" | "aucun" | "non") => {
-                doc.set_plain(k, "none")
-            }
-            _ => {
-                let items = v.str_list().ok_or("alarm : liste attendue")?;
-                let mut out = Vec::new();
-                for i in items {
-                    let d = crate::date::parse_duration(&i).ok_or_else(|| format!("rappel illisible : {i}"))?;
-                    out.push(crate::date::format_duration(d));
-                }
-                if out.is_empty() {
-                    doc.set_plain(k, "none");
-                } else {
-                    doc.set_list(k, &out);
-                }
-            }
-        },
-        "except" => {
-            let items = v.str_list().ok_or("except : liste attendue")?;
-            let mut out = Vec::new();
-            for i in items {
-                out.push(When::parse(&i).ok_or_else(|| format!("exception illisible : {i}"))?.to_file_string());
-            }
-            out.sort();
-            out.dedup();
-            if out.is_empty() {
-                doc.remove(k);
-            } else {
-                doc.set_list(k, &out);
-            }
-        }
-        "tags" => {
-            let mut items: Vec<String> = v
-                .str_list()
-                .ok_or("tags : liste attendue")?
-                .into_iter()
-                .map(|t| t.trim_start_matches('#').to_string())
-                .filter(|t| !t.is_empty())
-                .collect();
-            items.dedup();
-            if items.is_empty() {
-                doc.remove(k);
-            } else {
-                doc.set_list(k, &items);
-            }
-        }
-        _ => match v {
-            Json::Str(s) => doc.set_str(k, s),
-            Json::Bool(b) => doc.set_plain(k, if *b { "true" } else { "false" }),
-            Json::Num(_) => doc.set_plain(k, &v.to_string()),
-            Json::Arr(_) => doc.set_list(k, &v.str_list().unwrap_or_default()),
-            _ => return Err(format!("{k} : valeur non gérée")),
-        },
-    }
-    Ok(())
 }
 
 #[cfg(test)]
@@ -1412,7 +1073,7 @@ pub mod tests {
         let mut s = open(&dir);
         let mut op = Op::new("c");
         let id = s.create("task", &Json::obj().set("title", "Rapport").set("due", "2026-10-02"), &mut op).unwrap();
-        let rev0 = s.items[&id].rev.clone();
+        let rev0 = s.items[id.as_str()].rev_string();
         // modification externe du titre (Hermes, Syncthing…)
         fs::write(dir.join(&id), "---\ntitle: Rapport final\ndue: 2026-10-02\n---\n").unwrap();
         // l'interface, qui voyait rev0, change l'échéance : pas de conflit, les deux sont gardés
@@ -1434,6 +1095,28 @@ pub mod tests {
         s.conflict_resolve(&path, &Json::obj().set("title", "conflict"), &mut op).unwrap();
         assert!(fs::read_to_string(dir.join(&id)).unwrap().contains("Rapport (moi)"));
         assert!(s.conflicts.is_empty());
+        fs::remove_dir_all(&dir).unwrap();
+    }
+
+    #[test]
+    fn fusion_trois_voies_apres_reouverture() {
+        let dir = tmpdir("merge-reopen");
+        {
+            let mut s = open(&dir);
+            let mut op = Op::new("c");
+            s.create("task", &Json::obj().set("title", "Note").set("due", "2026-10-02"), &mut op).unwrap();
+        }
+        // réouverture sans `raw` en mémoire : read_raw alimente le cache LRU de fusion
+        let mut s = open(&dir);
+        let id = "tasks/note.md";
+        let raw0 = s.read_raw(id).unwrap();
+        let rev0 = rev_of(&raw0);
+        fs::write(dir.join(id), "---\ntitle: Note externe\ndue: 2026-10-02\n---\n").unwrap();
+        let mut op = Op::new("u");
+        let (_, c) = s.update(id, &Json::obj().set("due", "2026-10-08"), Some(&rev0), &mut op).unwrap();
+        assert!(c.is_empty());
+        let final_raw = fs::read_to_string(dir.join(id)).unwrap();
+        assert!(final_raw.contains("title: Note externe") && final_raw.contains("due: 2026-10-08"));
         fs::remove_dir_all(&dir).unwrap();
     }
 
@@ -1483,8 +1166,8 @@ pub mod tests {
         let from = DateTime::parse("2026-10-01 00:00").unwrap();
         let to = DateTime::parse("2026-11-01 00:00").unwrap();
         let occ = s.occurrences(from, to);
-        assert_eq!(occ.iter().filter(|o| o.ev.title == "Sport").count(), 4);
-        let v = occ.iter().find(|o| o.ev.title == "Vacances").unwrap();
+        assert_eq!(occ.iter().filter(|o| o.ev.title.as_ref() == "Sport").count(), 4);
+        let v = occ.iter().find(|o| o.ev.title.as_ref() == "Vacances").unwrap();
         assert!(v.all_day && v.end.date == Date::new(2026, 10, 25).unwrap());
         let new = s
             .detach(
@@ -1495,7 +1178,8 @@ pub mod tests {
             )
             .unwrap();
         let occ = s.occurrences(from, to);
-        let sport: Vec<String> = occ.iter().filter(|o| o.ev.title == "Sport").map(|o| o.start.to_string()).collect();
+        let sport: Vec<String> =
+            occ.iter().filter(|o| o.ev.title.as_ref() == "Sport").map(|o| o.start.to_string()).collect();
         assert_eq!(sport, ["2026-10-06 18:30", "2026-10-14 18:30", "2026-10-20 18:30", "2026-10-27 18:30"]);
         assert!(s.event(&new).unwrap().repeat.is_none());
         fs::remove_dir_all(&dir).unwrap();

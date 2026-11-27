@@ -14,6 +14,7 @@ struct Pending {
 
 pub struct Watcher {
     shared: Arc<(Mutex<Pending>, Condvar)>,
+    dirty: Arc<AtomicBool>,
     stop: Arc<AtomicBool>,
     pub native: bool,
 }
@@ -22,12 +23,14 @@ impl Watcher {
     /// Démarre la surveillance. `poll` : période de scrutation complète.
     pub fn start(root: &Path, poll: Duration) -> Watcher {
         let shared = Arc::new((Mutex::new(Pending::default()), Condvar::new()));
+        let dirty = Arc::new(AtomicBool::new(false));
         let stop = Arc::new(AtomicBool::new(false));
-        let native = native::start(root.to_path_buf(), shared.clone(), stop.clone());
+        let native = native::start(root.to_path_buf(), shared.clone(), dirty.clone(), stop.clone());
         // scrutation : plus fréquente si inotify n'est pas disponible
         let period = if native { poll.max(Duration::from_secs(30)) } else { poll };
         {
             let shared = shared.clone();
+            let dirty = dirty.clone();
             let stop = stop.clone();
             std::thread::Builder::new()
                 .name("agenda-poll".into())
@@ -41,12 +44,19 @@ impl Watcher {
                         if let Ok(mut p) = m.lock() {
                             p.full = true;
                         }
+                        dirty.store(true, Ordering::Release);
                         c.notify_all();
                     }
                 })
                 .ok();
         }
-        Watcher { shared, stop, native }
+        Watcher { shared, dirty, stop, native }
+    }
+
+    /// Indique sans verrou si des changements sont en attente (chemin rapide pour les lectures).
+    #[inline]
+    pub fn is_dirty(&self) -> bool {
+        self.dirty.load(Ordering::Acquire)
     }
 
     /// Attend un changement (au plus `timeout`). Vrai si quelque chose est en attente.
@@ -70,7 +80,9 @@ impl Watcher {
                 let mut paths = std::mem::take(&mut p.paths);
                 paths.sort();
                 paths.dedup();
-                (paths, std::mem::take(&mut p.full))
+                let full = std::mem::take(&mut p.full);
+                self.dirty.store(false, Ordering::Release);
+                (paths, full)
             }
             Err(_) => (vec![], true),
         }
@@ -167,7 +179,12 @@ mod native {
         }
     }
 
-    pub fn start(root: PathBuf, shared: Arc<(Mutex<Pending>, Condvar)>, stop: Arc<AtomicBool>) -> bool {
+    pub fn start(
+        root: PathBuf,
+        shared: Arc<(Mutex<Pending>, Condvar)>,
+        dirty: Arc<AtomicBool>,
+        stop: Arc<AtomicBool>,
+    ) -> bool {
         // SAFETY: appel système sans pointeur.
         let fd = unsafe { inotify_init1(IN_NONBLOCK | IN_CLOEXEC) };
         if fd < 0 {
@@ -245,6 +262,7 @@ mod native {
                             p.paths.extend(paths);
                             p.full |= full;
                         }
+                        dirty.store(true, Ordering::Release);
                         c.notify_all();
                     }
                 }
@@ -262,7 +280,12 @@ mod native {
     use std::sync::atomic::AtomicBool;
     use std::sync::{Arc, Condvar, Mutex};
 
-    pub fn start(_root: PathBuf, _shared: Arc<(Mutex<Pending>, Condvar)>, _stop: Arc<AtomicBool>) -> bool {
+    pub fn start(
+        _root: PathBuf,
+        _shared: Arc<(Mutex<Pending>, Condvar)>,
+        _dirty: Arc<AtomicBool>,
+        _stop: Arc<AtomicBool>,
+    ) -> bool {
         false
     }
 }

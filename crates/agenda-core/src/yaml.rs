@@ -326,6 +326,101 @@ fn split_flow(s: &str) -> Vec<String> {
     out
 }
 
+/// Vue lecture-seule sans allocation d'un fichier Markdown avec en-tête YAML simple.
+/// Retourne `None` si le fichier contient des entrées multi-lignes ou complexes, auquel cas
+/// l'appelant bascule sur [`Doc::parse`] (exact à 100%).
+pub struct FastDoc<'a> {
+    pub pairs: Vec<(&'a str, &'a str)>,
+    pub body: &'a str,
+}
+
+impl<'a> FastDoc<'a> {
+    /// Analyse rapide sans allocation de `String` par ligne pour les en-têtes plats (99 % des fichiers).
+    pub fn parse(text: &'a str) -> Option<FastDoc<'a>> {
+        let text = text.strip_prefix('\u{feff}').unwrap_or(text);
+        let first_nl = text.find('\n')?;
+        if text[..first_nl].trim_end() != "---" {
+            return None;
+        }
+        let rest = &text[first_nl + 1..];
+        let mut off = 0usize;
+        let mut end = None;
+        for line in rest.split_inclusive('\n') {
+            let t = line.trim_end();
+            if t == "---" || t == "..." {
+                end = Some((off, off + line.len()));
+                break;
+            }
+            off += line.len();
+        }
+        let (fm, body) = end.map(|(a, b)| (&rest[..a], &rest[b..]))?;
+        let mut pairs = Vec::with_capacity(12);
+        for line in fm.split('\n') {
+            let line = line.strip_suffix('\r').unwrap_or(line);
+            if line.is_empty() || line.starts_with('#') {
+                continue;
+            }
+            // toute ligne indentée ou élément de liste bloc → bascule sur le parseur complet
+            if line.starts_with([' ', '\t', '-']) {
+                return None;
+            }
+            if line.starts_with('"') {
+                return None;
+            }
+            let colon = line.find(':')?;
+            let k = line[..colon].trim_end();
+            if k.is_empty() {
+                return None;
+            }
+            let after = &line[colon + 1..];
+            if !(after.is_empty() || after.starts_with([' ', '\t'])) {
+                return None;
+            }
+            let v = strip_comment(after.trim());
+            // scalaires blocs, objets inline ou listes multi-lignes → parseur complet
+            if matches!(v, "|" | ">" | "|-" | ">-" | "|+" | ">+")
+                || v.starts_with('{')
+                || (v.starts_with('[') && !v.ends_with(']'))
+            {
+                return None;
+            }
+            pairs.push((k, v));
+        }
+        Some(FastDoc { pairs, body })
+    }
+
+    pub fn raw(&self, key: &str) -> Option<&'a str> {
+        self.pairs.iter().find(|(k, _)| *k == key).map(|(_, v)| *v)
+    }
+
+    pub fn value(&self, key: &str) -> Value {
+        let Some(v) = self.raw(key) else { return Value::Null };
+        if v.is_empty() || matches!(v, "~" | "null" | "Null" | "NULL") {
+            return Value::Null;
+        }
+        if let Some(inner) = v.strip_prefix('[').and_then(|s| s.strip_suffix(']')) {
+            return Value::List(split_flow(inner).into_iter().map(|s| scalar(&s)).filter(|s| !s.is_empty()).collect());
+        }
+        Value::Str(scalar(v))
+    }
+
+    pub fn str(&self, key: &str) -> Option<String> {
+        match self.value(key) {
+            Value::Str(s) if !s.is_empty() => Some(s),
+            _ => None,
+        }
+    }
+
+    /// Tranche brute sans allocation pour les scalaires simples non guillemetés (ex. dates, noms simples).
+    pub fn plain_str(&self, key: &str) -> Option<&'a str> {
+        let v = self.raw(key)?.trim();
+        if v.is_empty() || matches!(v, "~" | "null" | "Null" | "NULL") || v.starts_with(['[', '"', '\'']) {
+            return None;
+        }
+        Some(v)
+    }
+}
+
 /// Interprète un scalaire YAML (guillemets simples ou doubles).
 pub fn scalar(s: &str) -> String {
     let s = s.trim();

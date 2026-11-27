@@ -18,11 +18,11 @@ struct Host {
 }
 
 fn ok(v: Json) -> String {
-    Json::obj().set("ok", true).set("result", v).to_string()
+    Json::obj().set("ok", true).set("result", v).to_compact()
 }
 
 fn err(m: &str) -> String {
-    Json::obj().set("ok", false).set("error", m).to_string()
+    Json::obj().set("ok", false).set("error", m).to_compact()
 }
 
 fn home() -> Option<PathBuf> {

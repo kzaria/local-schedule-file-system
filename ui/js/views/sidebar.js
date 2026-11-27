@@ -53,6 +53,6 @@ export function renderCalendars(app, el) {
     set.has(n) ? set.delete(n) : set.add(n);
     app.prefs.hiddenCals = [...set];
     app.savePrefs();
-    app.refresh();
+    app.applyCalendarFilter();
   };
 }
