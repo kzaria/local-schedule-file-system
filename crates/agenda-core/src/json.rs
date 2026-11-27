@@ -134,8 +134,14 @@ impl Json {
     }
 
     pub fn to_pretty(&self) -> String {
-        let mut s = String::new();
+        let mut s = String::with_capacity(256);
         self.write(&mut s, Some(0));
+        s
+    }
+
+    pub fn to_compact(&self) -> String {
+        let mut s = String::with_capacity(128);
+        self.write(&mut s, None);
         s
     }
 
@@ -266,6 +272,26 @@ impl From<String> for Json {
 impl From<&String> for Json {
     fn from(s: &String) -> Json {
         Json::Str(s.clone())
+    }
+}
+impl From<Box<str>> for Json {
+    fn from(s: Box<str>) -> Json {
+        Json::Str(s.into_string())
+    }
+}
+impl From<&Box<str>> for Json {
+    fn from(s: &Box<str>) -> Json {
+        Json::Str(s.as_ref().to_string())
+    }
+}
+impl From<std::sync::Arc<str>> for Json {
+    fn from(s: std::sync::Arc<str>) -> Json {
+        Json::Str(s.as_ref().to_string())
+    }
+}
+impl From<&std::sync::Arc<str>> for Json {
+    fn from(s: &std::sync::Arc<str>) -> Json {
+        Json::Str(s.as_ref().to_string())
     }
 }
 impl From<bool> for Json {

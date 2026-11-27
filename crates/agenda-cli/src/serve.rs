@@ -7,6 +7,10 @@
 //! - en écoute locale, l'en-tête Host doit être local (protection contre le DNS rebinding) ;
 //! - les appels à l'API exigent `Content-Type: application/json` et une origine identique
 //!   (protection CSRF).
+//!
+//! Performances :
+//! - connexions persistantes HTTP/1.1 Keep-Alive (sans `try_clone()` par requête) ;
+//! - ETag et réponses 304 Not Modified pour tous les assets embarqués.
 
 use crate::Ctx;
 use agenda_core::json::Json;
@@ -20,6 +24,7 @@ include!(concat!(env!("OUT_DIR"), "/assets.rs"));
 
 const MAX_BODY: usize = 16 * 1024 * 1024;
 const MAX_CONN: usize = 64;
+const MAX_KEEPALIVE_REQS: usize = 64;
 
 struct Server {
     ctx: Ctx,
@@ -34,6 +39,7 @@ struct Req {
     query: String,
     headers: Vec<(String, String)>,
     body: Vec<u8>,
+    keep_alive: bool,
 }
 
 impl Req {
@@ -82,20 +88,37 @@ fn content_type(path: &str) -> &'static str {
     }
 }
 
-fn read_req(s: &mut TcpStream) -> Result<Req, String> {
-    let mut r = BufReader::new(s.try_clone().map_err(|e| e.to_string())?);
+enum ReadResult {
+    Req(Req),
+    Eof,
+    Err(String),
+}
+
+fn read_req(r: &mut BufReader<&mut TcpStream>) -> ReadResult {
     let mut line = String::new();
-    r.read_line(&mut line).map_err(|e| e.to_string())?;
+    match r.read_line(&mut line) {
+        Ok(0) => return ReadResult::Eof,
+        Ok(_) => {}
+        Err(_) => return ReadResult::Eof,
+    }
     let mut parts = line.split_whitespace();
-    let method = parts.next().ok_or("requête vide")?.to_string();
-    let target = parts.next().ok_or("requête invalide")?.to_string();
+    let Some(method) = parts.next().map(str::to_string) else {
+        return ReadResult::Err("requête vide".into());
+    };
+    let Some(target) = parts.next().map(str::to_string) else {
+        return ReadResult::Err("requête invalide".into());
+    };
+    let version = parts.next().unwrap_or("HTTP/1.0");
     let (path, query) =
         target.split_once('?').map(|(a, b)| (a.to_string(), b.to_string())).unwrap_or((target, String::new()));
-    let mut headers = Vec::new();
+    let mut headers = Vec::with_capacity(12);
     let mut total = 0;
     loop {
         let mut h = String::new();
-        let n = r.read_line(&mut h).map_err(|e| e.to_string())?;
+        let n = match r.read_line(&mut h) {
+            Ok(n) => n,
+            Err(e) => return ReadResult::Err(e.to_string()),
+        };
         total += n;
         if n == 0 || h == "\r\n" || h == "\n" || total > 64 * 1024 {
             break;
@@ -110,18 +133,29 @@ fn read_req(s: &mut TcpStream) -> Result<Req, String> {
         .and_then(|(_, v)| v.parse().ok())
         .unwrap_or(0);
     if len > MAX_BODY {
-        return Err("corps trop volumineux".into());
+        return ReadResult::Err("corps trop volumineux".into());
     }
     let mut body = vec![0; len];
-    r.read_exact(&mut body).map_err(|e| e.to_string())?;
-    Ok(Req { method, path: url_decode(&path), query, headers, body })
+    if len > 0 {
+        if let Err(e) = r.read_exact(&mut body) {
+            return ReadResult::Err(e.to_string());
+        }
+    }
+    let conn = headers.iter().find(|(k, _)| k.eq_ignore_ascii_case("connection")).map(|(_, v)| v.as_str());
+    let keep_alive = match conn {
+        Some(v) if v.eq_ignore_ascii_case("close") => false,
+        Some(v) if v.eq_ignore_ascii_case("keep-alive") => true,
+        _ => version == "HTTP/1.1",
+    };
+    ReadResult::Req(Req { method, path: url_decode(&path), query, headers, body, keep_alive })
 }
 
-fn respond(s: &mut TcpStream, code: u16, ctype: &str, body: &[u8], extra: &[(&str, String)]) {
+fn respond(s: &mut TcpStream, code: u16, ctype: &str, body: &[u8], extra: &[(&str, String)], keep_alive: bool) -> bool {
     let reason = match code {
         200 => "OK",
         204 => "No Content",
         302 => "Found",
+        304 => "Not Modified",
         400 => "Bad Request",
         401 => "Unauthorized",
         403 => "Forbidden",
@@ -131,21 +165,21 @@ fn respond(s: &mut TcpStream, code: u16, ctype: &str, body: &[u8], extra: &[(&st
         503 => "Service Unavailable",
         _ => "Error",
     };
+    let conn = if keep_alive { "keep-alive" } else { "close" };
     let mut head = format!(
-        "HTTP/1.1 {code} {reason}\r\nContent-Type: {ctype}\r\nContent-Length: {}\r\nConnection: close\r\nX-Content-Type-Options: nosniff\r\nReferrer-Policy: no-referrer\r\nX-Frame-Options: DENY\r\n",
+        "HTTP/1.1 {code} {reason}\r\nContent-Type: {ctype}\r\nContent-Length: {}\r\nConnection: {conn}\r\nX-Content-Type-Options: nosniff\r\nReferrer-Policy: no-referrer\r\nX-Frame-Options: DENY\r\n",
         body.len()
     );
     for (k, v) in extra {
         head.push_str(&format!("{k}: {v}\r\n"));
     }
     head.push_str("\r\n");
-    let _ = s.write_all(head.as_bytes());
-    let _ = s.write_all(body);
-    let _ = s.flush();
+    s.write_all(head.as_bytes()).is_ok() && (body.is_empty() || s.write_all(body).is_ok()) && s.flush().is_ok()
 }
 
-fn json_err(s: &mut TcpStream, code: u16, msg: &str) {
-    respond(s, code, "application/json", Json::obj().set("ok", false).set("error", msg).to_string().as_bytes(), &[]);
+fn json_err(s: &mut TcpStream, code: u16, msg: &str, keep_alive: bool) -> bool {
+    let body = Json::obj().set("ok", false).set("error", msg).to_compact();
+    respond(s, code, "application/json", body.as_bytes(), &[], keep_alive)
 }
 
 impl Server {
@@ -185,14 +219,11 @@ impl Server {
         }
     }
 
-    fn handle(&self, mut s: TcpStream) {
-        let _ = s.set_read_timeout(Some(Duration::from_secs(30)));
-        let r = match read_req(&mut s) {
-            Ok(r) => r,
-            Err(e) => return json_err(&mut s, 400, &e),
-        };
+    fn handle_one(&self, s: &mut TcpStream, r: Req, allow_keep_alive: bool) -> bool {
+        let ka = allow_keep_alive && r.keep_alive;
         if !self.host_ok(&r) {
-            return json_err(&mut s, 403, "hôte non autorisé (utilisez http://127.0.0.1)");
+            json_err(s, 403, "hôte non autorisé (utilisez http://127.0.0.1)", false);
+            return false;
         }
         // jeton passé dans l'URL : cookie puis redirection pour le retirer de l'adresse
         if r.method == "GET"
@@ -202,7 +233,7 @@ impl Server {
         {
             let t = r.query_param("token").unwrap_or_default();
             return respond(
-                &mut s,
+                s,
                 302,
                 "text/plain",
                 b"",
@@ -210,14 +241,15 @@ impl Server {
                     ("Location", "/".into()),
                     ("Set-Cookie", format!("agenda_token={t}; HttpOnly; SameSite=Strict; Path=/; Max-Age=31536000")),
                 ],
-            );
+                ka,
+            ) && ka;
         }
         let public_asset = r.method == "GET" && !r.path.starts_with("/api/") && r.path != "/agenda.ics";
         if !public_asset && !self.authorized(&r) {
-            return json_err(&mut s, 401, "jeton manquant ou invalide");
+            return json_err(s, 401, "jeton manquant ou invalide", ka) && ka;
         }
-        match (r.method.as_str(), r.path.as_str()) {
-            ("GET", "/health") => respond(&mut s, 200, "text/plain", b"ok", &[]),
+        let ok = match (r.method.as_str(), r.path.as_str()) {
+            ("GET", "/health") => respond(s, 200, "text/plain", b"ok", &[], ka),
             ("GET", "/agenda.ics") => {
                 let mut p = Json::obj().set("include_subscriptions", r.query_param("subs").as_deref() == Some("1"));
                 if let Some(c) = r.query_param("calendars") {
@@ -225,29 +257,29 @@ impl Server {
                 }
                 match self.ctx.api.call_json("ics_export", &p) {
                     Ok(v) => respond(
-                        &mut s,
+                        s,
                         200,
                         "text/calendar; charset=utf-8",
                         v.as_str().unwrap_or("").as_bytes(),
                         &[("Cache-Control", "no-cache".into())],
+                        ka,
                     ),
-                    Err(e) => json_err(&mut s, 500, &e),
+                    Err(e) => json_err(s, 500, &e, ka),
                 }
             }
             ("POST", p) if p.starts_with("/api/") => {
                 if !r.header("content-type").map(|c| c.starts_with("application/json")).unwrap_or(false)
                     || !self.origin_ok(&r)
                 {
-                    return json_err(&mut s, 403, "requête refusée (Content-Type JSON et même origine requis)");
+                    return json_err(s, 403, "requête refusée (Content-Type JSON et même origine requis)", false) && false;
                 }
                 let method = &p[5..];
                 let body = String::from_utf8_lossy(&r.body);
                 let out = match method {
-                    // méthodes propres à l'hôte
                     "sub_update" => Json::obj()
                         .set("ok", true)
                         .set("result", crate::fetch::update_subscriptions(&self.ctx.api))
-                        .to_string(),
+                        .to_compact(),
                     "host_info" => Json::obj()
                         .set("ok", true)
                         .set(
@@ -258,35 +290,66 @@ impl Server {
                                 .set("dir", self.ctx.dir.to_string_lossy().to_string())
                                 .set("port", self.port as i64),
                         )
-                        .to_string(),
+                        .to_compact(),
                     "open" => Json::obj()
                         .set("ok", false)
                         .set("error", "le dossier est fixé au lancement de « agenda serve »")
-                        .to_string(),
+                        .to_compact(),
                     m => self.ctx.api.call(m, &body),
                 };
-                respond(&mut s, 200, "application/json", out.as_bytes(), &[("Cache-Control", "no-store".into())]);
+                respond(s, 200, "application/json", out.as_bytes(), &[("Cache-Control", "no-store".into())], ka)
             }
             ("GET", path) => {
                 let rel = path.trim_start_matches('/');
                 let rel = if rel.is_empty() { "index.html" } else { rel };
                 match ASSETS.iter().find(|(p, _)| *p == rel) {
                     Some((p, data)) => {
+                        let etag = format!("\"{:016x}\"", agenda_core::store::hash(data));
                         let cache = if p.ends_with(".woff2") || p.ends_with(".png") {
-                            "public, max-age=604800"
+                            "public, max-age=604800, immutable"
                         } else {
                             "no-cache"
                         };
-                        let mut extra = vec![("Cache-Control", cache.to_string())];
+                        let mut extra = vec![("Cache-Control", cache.to_string()), ("ETag", etag.clone())];
                         if p.ends_with(".html") {
                             extra.push(("Content-Security-Policy", "default-src 'self'; img-src 'self' data:; style-src 'self' 'unsafe-inline'; font-src 'self'; connect-src 'self'; frame-ancestors 'none'".into()));
                         }
-                        respond(&mut s, 200, content_type(p), data, &extra)
+                        if r.header("if-none-match").map(|v| v.trim() == etag).unwrap_or(false) {
+                            respond(s, 304, content_type(p), b"", &extra, ka)
+                        } else {
+                            respond(s, 200, content_type(p), data, &extra, ka)
+                        }
                     }
-                    None => json_err(&mut s, 404, "introuvable"),
+                    None => json_err(s, 404, "introuvable", ka),
                 }
             }
-            _ => json_err(&mut s, 405, "méthode non autorisée"),
+            _ => json_err(s, 405, "méthode non autorisée", ka),
+        };
+        ok && ka
+    }
+
+    fn handle(&self, mut s: TcpStream) {
+        let _ = s.set_nodelay(true);
+        for i in 0..MAX_KEEPALIVE_REQS {
+            let timeout = if i == 0 { Duration::from_secs(30) } else { Duration::from_secs(5) };
+            let _ = s.set_read_timeout(Some(timeout));
+            let req = {
+                let mut reader = BufReader::new(&mut s);
+                read_req(&mut reader)
+            };
+            match req {
+                ReadResult::Req(r) => {
+                    let allow_ka = i + 1 < MAX_KEEPALIVE_REQS;
+                    if !self.handle_one(&mut s, r, allow_ka) {
+                        break;
+                    }
+                }
+                ReadResult::Eof => break,
+                ReadResult::Err(e) => {
+                    let _ = json_err(&mut s, 400, &e, false);
+                    break;
+                }
+            }
         }
     }
 }
@@ -328,7 +391,7 @@ pub fn run(ctx: Ctx, addr: &str, token: Option<String>) -> Result<(), String> {
     for conn in listener.incoming() {
         let Ok(mut stream) = conn else { continue };
         if active.load(Ordering::Relaxed) >= MAX_CONN {
-            json_err(&mut stream, 503, "trop de connexions");
+            let _ = json_err(&mut stream, 503, "trop de connexions", false);
             continue;
         }
         active.fetch_add(1, Ordering::Relaxed);

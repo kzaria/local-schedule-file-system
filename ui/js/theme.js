@@ -4,4 +4,5 @@ try {
   var dark = p.theme === 'dark' || (p.theme !== 'light' && matchMedia('(prefers-color-scheme: dark)').matches);
   document.documentElement.dataset.theme = dark ? 'dark' : 'light';
   document.documentElement.dataset.accent = p.accent || 'violet';
+  if (window.AgendaAndroid && window.AgendaAndroid.setSystemBars) window.AgendaAndroid.setSystemBars(dark);
 } catch (e) {}

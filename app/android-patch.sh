@@ -2,8 +2,9 @@
 # Adapte le projet Android généré par `tauri android init` (app/src-tauri/gen/android).
 # Idempotent : peut être relancé sans dupliquer les modifications.
 #  - permissions : accès à tous les fichiers (dossier Syncthing), notifications, alarmes exactes ;
-#  - MainActivity : demande l'accès à tous les fichiers et expose un petit pont JS
-#    (window.AgendaAndroid) pour l'état des permissions.
+#  - MainActivity : demande l'accès à tous les fichiers, sélecteur de dossier SAF,
+#    synchronisation des barres système clair/sombre, gestion du bouton Retour
+#    et pont JS (window.AgendaAndroid).
 set -euo pipefail
 cd "$(dirname "$0")/src-tauri/gen/android"
 
@@ -41,12 +42,15 @@ import android.Manifest
 import android.app.Activity
 import android.content.Intent
 import android.content.pm.PackageManager
+import android.graphics.Color
 import android.net.Uri
 import android.os.Build
 import android.os.Bundle
 import android.os.Environment
 import android.provider.DocumentsContract
 import android.provider.Settings
+import android.view.View
+import android.view.WindowInsetsController
 import android.webkit.JavascriptInterface
 import android.webkit.WebView
 import org.json.JSONObject
@@ -60,10 +64,55 @@ class MainActivity : TauriActivity() {
     requestStorageAccess(false)
   }
 
+  override fun onResume() {
+    super.onResume()
+    webView?.post {
+      webView?.evaluateJavascript("window.__agendaResumed && window.__agendaResumed()", null)
+    }
+  }
+
   override fun onWebViewCreate(webView: WebView) {
     super.onWebViewCreate(webView)
     this.webView = webView
     webView.addJavascriptInterface(Bridge(), "AgendaAndroid")
+  }
+
+  @Deprecated("Gestion légère du bouton Retour pour fermer palette/fiche/menu")
+  override fun onBackPressed() {
+    val w = webView
+    if (w == null) {
+      @Suppress("DEPRECATION")
+      super.onBackPressed()
+      return
+    }
+    w.evaluateJavascript("(window.__agendaHandleBack && window.__agendaHandleBack()) ? '1' : '0'") { res ->
+      if (res != "\"1\"" && res != "1") {
+        runOnUiThread {
+          @Suppress("DEPRECATION")
+          super.onBackPressed()
+        }
+      }
+    }
+  }
+
+  private fun applySystemBars(isDark: Boolean) {
+    val bg = if (isDark) Color.parseColor("#0f0f13") else Color.parseColor("#f7f6f2")
+    @Suppress("DEPRECATION")
+    window.statusBarColor = bg
+    @Suppress("DEPRECATION")
+    window.navigationBarColor = if (isDark) Color.parseColor("#1a1a22") else Color.parseColor("#ffffff")
+    if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
+      val ctrl = window.insetsController ?: return
+      val flags = WindowInsetsController.APPEARANCE_LIGHT_STATUS_BARS or WindowInsetsController.APPEARANCE_LIGHT_NAVIGATION_BARS
+      ctrl.setSystemBarsAppearance(if (isDark) 0 else flags, flags)
+    } else if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.M) {
+      @Suppress("DEPRECATION")
+      var vis = window.decorView.systemUiVisibility
+      @Suppress("DEPRECATION")
+      vis = if (isDark) vis and View.SYSTEM_UI_FLAG_LIGHT_STATUS_BAR.inv() else vis or View.SYSTEM_UI_FLAG_LIGHT_STATUS_BAR
+      @Suppress("DEPRECATION")
+      window.decorView.systemUiVisibility = vis
+    }
   }
 
   fun hasStorageAccess(): Boolean =
@@ -144,6 +193,7 @@ class MainActivity : TauriActivity() {
     @JavascriptInterface fun requestStorageAccess() { runOnUiThread { this@MainActivity.requestStorageAccess(true) } }
     @JavascriptInterface fun externalStorage(): String = Environment.getExternalStorageDirectory().absolutePath
     @JavascriptInterface fun pickFolder() { runOnUiThread { this@MainActivity.pickFolder() } }
+    @JavascriptInterface fun setSystemBars(isDark: Boolean) { runOnUiThread { this@MainActivity.applySystemBars(isDark) } }
   }
 
   private companion object {

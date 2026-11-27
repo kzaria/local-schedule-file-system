@@ -1,33 +1,56 @@
-// Vue Semaine (7 jours, 3 sur téléphone) : grille horaire et glisser-déposer.
+// Vue Semaine (7 jours, 3 sur téléphone) : grille horaire, placement optimisé et glisser-déposer.
 import { esc, todayN, weekStart, dayOf, mins, hm, fromAbs, ds, ymd, isNarrow, DAYS_SHORT, nowMin, fmtDur, h } from '../util.js';
 import { draggable, autoScroll } from '../dnd.js';
 import { span } from './month.js';
 
 const SNAP = 15;
 
-/** Répartit les segments d'un jour en colonnes quand ils se chevauchent. */
+/** Numéro de semaine ISO-8601 pour un numéro de jour. */
+function isoWeek(dayNum) {
+  const d = new Date(dayNum * 864e5);
+  const thu = new Date(Date.UTC(d.getUTCFullYear(), d.getUTCMonth(), d.getUTCDate() + 3 - ((d.getUTCDay() + 6) % 7)));
+  const jan4 = new Date(Date.UTC(thu.getUTCFullYear(), 0, 4));
+  return 1 + Math.round(((thu - jan4) / 864e5 - 3 + ((jan4.getUTCDay() + 6) % 7)) / 7);
+}
+
+/**
+ * Répartit les segments d'un jour en colonnes quand ils se chevauchent,
+ * puis étend chaque segment sur les colonnes libres à sa droite (`span`).
+ */
 function layout(segs) {
   segs.sort((a, b) => a.s - b.s || b.e - a.e);
   let cluster = [];
   let clusterEnd = -1;
+  const endOf = (g) => Math.max(g.e, g.s + 22);
   const flush = () => {
-    const cols = [];
+    const colEnds = [];
     for (const g of cluster) {
-      let c = cols.findIndex((end) => end <= g.s);
+      let c = colEnds.findIndex((end) => end <= g.s);
       if (c < 0) {
-        c = cols.length;
-        cols.push(0);
+        c = colEnds.length;
+        colEnds.push(0);
       }
-      cols[c] = Math.max(g.e, g.s + 20);
+      colEnds[c] = endOf(g);
       g.col = c;
     }
-    for (const g of cluster) g.cols = cols.length;
+    const total = colEnds.length;
+    for (const g of cluster) {
+      g.cols = total;
+      let sp = 1;
+      while (g.col + sp < total) {
+        const nextCol = g.col + sp;
+        const collides = cluster.some((o) => o.col === nextCol && o.s < endOf(g) && endOf(o) > g.s);
+        if (collides) break;
+        sp++;
+      }
+      g.span = sp;
+    }
     cluster = [];
   };
   for (const g of segs) {
     if (g.s >= clusterEnd && cluster.length) flush();
     cluster.push(g);
-    clusterEnd = Math.max(clusterEnd, Math.max(g.e, g.s + 20));
+    clusterEnd = Math.max(clusterEnd, endOf(g));
   }
   if (cluster.length) flush();
   return segs;
@@ -40,7 +63,8 @@ export function renderWeek(app, el, keep) {
   const ncol = narrow ? 3 : 7;
   const days = Array.from({ length: ncol }, (_, i) => first + i);
   const today = todayN();
-  const nowAbs = today * 1440 + nowMin();
+  const nowM = nowMin();
+  const nowAbs = today * 1440 + nowM;
   const scrollTop = keep ? keep.scrollTop : null;
 
   // bandeau « journée entière » : événements sur la journée ou de 24 h et plus
@@ -64,13 +88,17 @@ export function renderWeek(app, el, keep) {
     const cls = ['chip', 'bar', x.sp[0] < days[0] ? 'cont-l' : '', x.sp[1] > days[ncol - 1] ? 'cont-r' : '', x.e.status === 'cancelled' ? 'cancelled' : ''].join(' ');
     allday += `<div class="${cls}" data-i="${x.i}" style="grid-column:${a + 2} / span ${b - a + 1};grid-row:${l + 1};--c:${esc(x.e.color)}" title="${esc(x.e.title)}"><span class="n">${esc(x.e.title)}</span></div>`;
   }
+  const hasAllDay = lanes.length > 0;
   const nl = Math.max(1, lanes.length);
 
-  let head = '<div class="h"></div>';
+  const wkNum = isoWeek(days[0]);
+  let head = `<div class="h wk-num" title="Semaine ${wkNum}">S${wkNum}</div>`;
   let cols = '';
   for (const [k, n] of days.entries()) {
     const { d } = ymd(n);
-    head += `<div class="h ${n === today ? 'today' : ''}" data-day="${n}"><small>${DAYS_SHORT[(((n + 3) % 7) + 7) % 7]}</small><b>${d}</b></div>`;
+    const isToday = n === today;
+    const isWknd = (((n + 3) % 7) + 7) % 7 >= 5;
+    head += `<div class="h ${isToday ? 'today' : ''} ${isWknd ? 'weekend' : ''}" data-day="${n}"><small>${DAYS_SHORT[(((n + 3) % 7) + 7) % 7]}</small><b>${d}</b></div>`;
     const segs = [];
     for (const x of evs) {
       if (x.top) continue;
@@ -85,32 +113,44 @@ export function renderWeek(app, el, keep) {
     for (const g of layout(segs)) {
       const e = g.x.e;
       const dur = g.e - g.s;
-      const short = dur < 50;
-      const tiny = dur < 25;
-      const w = 100 / g.cols;
-      const cls = ['ev', short ? 'short' : '', tiny ? 'tiny' : '', g.x.b <= nowAbs ? 'past' : '', e.readonly ? 'readonly' : ''].join(' ');
-      const meta = `${hm(mins(e.start))} – ${hm(mins(e.end))}${e.location && !short ? ' · ' + esc(e.location) : ''}${e.recurring ? ' ↻' : ''}`;
-      inner += `<div class="${cls}" data-i="${g.x.i}" data-day="${n}" style="top:calc(var(--hour) * ${g.s / 60});height:max(20px, calc(var(--hour) * ${dur / 60} - 2px));left:calc(${g.col * w}% + 2px);width:calc(${w}% - 4px);--c:${esc(e.color)}">
-        <b>${esc(e.title)}</b><div class="meta">${meta}</div>${!e.readonly && !g.cut ? '<div class="resize"></div>' : ''}</div>`;
+      const tiny = dur < 30;
+      const short = dur < 55;
+      const compact = dur < 75;
+      const w = (100 * g.span) / g.cols;
+      const leftPct = (100 * g.col) / g.cols;
+      const cls = ['ev', tiny ? 'tiny' : short ? 'short' : compact ? 'compact' : '', g.x.b <= nowAbs ? 'past' : '', e.readonly ? 'readonly' : '', e.status === 'cancelled' ? 'cancelled' : ''].filter(Boolean).join(' ');
+      const timeStr = `${hm(mins(e.start))} – ${hm(mins(e.end))}`;
+      const locStr = e.location && !short && !compact ? ` · ${esc(e.location)}` : e.location && compact ? ` · ${esc(e.location)}` : '';
+      const rec = e.recurring ? ' ↻' : '';
+      const meta = tiny ? '' : short ? `${hm(mins(e.start))}${rec}` : `${timeStr}${locStr}${rec}`;
+      const tip = `${e.title}\n${timeStr}${e.location ? ' · ' + e.location : ''}`;
+      inner += `<div class="${cls}" data-i="${g.x.i}" data-day="${n}" title="${esc(tip)}" style="top:calc(var(--hour) * ${g.s / 60});height:max(22px, calc(var(--hour) * ${dur / 60} - 2px));left:calc(${leftPct}% + 2px);width:calc(${w}% - 4px);--c:${esc(e.color)}">
+        <b>${esc(e.title)}</b>${meta ? `<div class="meta">${meta}</div>` : ''}${!e.readonly && !g.cut ? '<div class="resize"></div>' : ''}</div>`;
     }
-    if (n === today) inner += `<div class="now-line" style="top:calc(var(--hour) * ${nowMin() / 60})"></div>`;
-    cols += `<div class="day-col ${k >= 5 && !narrow ? 'weekend' : ''}" data-day="${n}">${inner}</div>`;
+    if (isToday) inner += `<div class="now-line" style="top:calc(var(--hour) * ${nowM / 60})"></div>`;
+    cols += `<div class="day-col ${isToday ? 'today' : ''} ${isWknd && !narrow ? 'weekend' : ''}" data-day="${n}">${inner}</div>`;
   }
+  const hasToday = days.includes(today);
   let hours = '<div class="hours">';
   for (let i = 1; i < 24; i++) hours += `<span style="top:calc(var(--hour) * ${i})">${String(i).padStart(2, '0')}:00</span>`;
+  if (hasToday) hours += `<span class="now-badge" style="top:calc(var(--hour) * ${nowM / 60})">${hm(nowM)}</span>`;
   hours += '</div>';
+
+  const allDayHtml = hasAllDay
+    ? `<div class="week-allday" style="grid-template-rows:repeat(${nl}, 24px)"><div class="lbl">jour</div>${days.map((_, k) => `<div class="col" style="grid-column:${k + 2}"></div>`).join('')}${allday}</div>`
+    : '';
 
   el.innerHTML = `<div class="week ${keep ? '' : 'swap'}"><div class="week-box" style="--cols:${ncol}">
     <div class="week-head">${head}</div>
-    <div class="week-allday" style="grid-template-rows:repeat(${nl}, 24px)"><div class="lbl">jour</div>${days.map((_, k) => `<div class="col" style="grid-column:${k + 2}"></div>`).join('')}${allday}</div>
+    ${allDayHtml}
     <div class="week-body"><div class="week-body-inner">${hours}${cols}</div></div></div></div>`;
 
   const body = el.querySelector('.week-body');
-  const hourPx = () => parseFloat(getComputedStyle(el.querySelector('.week-box')).getPropertyValue('--hour')) || 52;
+  const hourPx = () => parseFloat(getComputedStyle(el.querySelector('.week-box')).getPropertyValue('--hour')) || 56;
   if (scrollTop !== null) body.scrollTop = scrollTop;
   else {
     const firstEv = Math.min(...evs.filter((x) => !x.top && days.includes(Math.floor(x.a / 1440))).map((x) => x.a % 1440), 8 * 60);
-    const target = days.includes(today) ? Math.min(firstEv, Math.max(0, nowMin() - 120)) : firstEv;
+    const target = hasToday ? Math.min(firstEv, Math.max(0, nowM - 120)) : firstEv;
     body.style.scrollBehavior = 'auto';
     body.scrollTop = Math.max(0, (target / 60 - 0.5) * hourPx());
     body.style.scrollBehavior = '';

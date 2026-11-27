@@ -170,9 +170,9 @@ impl RRule {
         p.join(";")
     }
 
-    /// Candidats (dates) d'une période donnée, avant BYSETPOS.
-    fn period_dates(&self, start: Date, k: i64) -> Vec<Date> {
-        let mut out = Vec::new();
+    /// Candidats (dates) d'une période donnée, avant BYSETPOS, écrits dans `out`.
+    fn period_dates_into(&self, start: Date, k: i64, out: &mut Vec<Date>) {
+        out.clear();
         match self.freq {
             Freq::Daily => {
                 let d = start.add_days(k * self.interval as i64);
@@ -182,22 +182,27 @@ impl RRule {
             }
             Freq::Weekly => {
                 let ws = start.week_start(self.wkst).add_days(k * 7 * self.interval as i64);
-                for i in 0..7 {
-                    let d = ws.add_days(i);
-                    let ok_day = if self.byday.is_empty() {
-                        d.weekday() == start.weekday()
-                    } else {
-                        self.byday.iter().any(|(_, w)| *w == d.weekday())
-                    };
-                    if ok_day && (self.bymonth.is_empty() || self.bymonth.contains(&d.m)) {
+                if self.byday.is_empty() {
+                    let back = (start.weekday() + 7 - self.wkst) % 7;
+                    let d = ws.add_days(back as i64);
+                    if self.bymonth.is_empty() || self.bymonth.contains(&d.m) {
                         out.push(d);
+                    }
+                } else {
+                    for i in 0..7 {
+                        let d = ws.add_days(i);
+                        if self.byday.iter().any(|(_, w)| *w == d.weekday())
+                            && (self.bymonth.is_empty() || self.bymonth.contains(&d.m))
+                        {
+                            out.push(d);
+                        }
                     }
                 }
             }
             Freq::Monthly => {
                 let (y, m) = add_months_ym(start.y, start.m, k * self.interval as i64);
                 if self.bymonth.is_empty() || self.bymonth.contains(&m) {
-                    self.month_dates(y, m, start.d, &mut out);
+                    self.month_dates(y, m, start.d, out);
                 }
             }
             Freq::Yearly => {
@@ -207,17 +212,20 @@ impl RRule {
                     let first = Date { y, m: 1, d: 1 };
                     let n = if crate::date::is_leap(y) { 366 } else { 365 };
                     let all: Vec<Date> = (0..n).map(|i| first.add_days(i)).collect();
-                    out = select_byday(&all, &self.byday);
+                    *out = select_byday(&all, &self.byday);
+                } else if self.bymonth.is_empty() {
+                    self.month_dates(y, start.m, start.d, out);
                 } else {
-                    let months: Vec<u32> = if self.bymonth.is_empty() { vec![start.m] } else { self.bymonth.clone() };
-                    for m in months {
-                        self.month_dates(y, m, start.d, &mut out);
+                    for &m in &self.bymonth {
+                        self.month_dates(y, m, start.d, out);
                     }
                 }
             }
         }
-        out.sort();
-        out.dedup();
+        if out.len() > 1 {
+            out.sort();
+            out.dedup();
+        }
         if !self.bysetpos.is_empty() && !out.is_empty() {
             let n = out.len() as i32;
             let mut sel: Vec<Date> = self
@@ -230,9 +238,8 @@ impl RRule {
                 .collect();
             sel.sort();
             sel.dedup();
-            out = sel;
+            *out = sel;
         }
-        out
     }
 
     fn day_filter(&self, d: Date) -> bool {
@@ -308,8 +315,9 @@ impl RRule {
         }
         let mut emitted: u32 = 0;
         let mut empty_run = 0u32;
+        let mut dates = Vec::with_capacity(8);
         for _ in 0..200_000 {
-            let dates = self.period_dates(dtstart.date, k);
+            self.period_dates_into(dtstart.date, k, &mut dates);
             k += 1;
             if dates.is_empty() {
                 empty_run += 1;
@@ -324,7 +332,7 @@ impl RRule {
                 continue;
             }
             empty_run = 0;
-            for d in dates {
+            for &d in &dates {
                 for &sec in &times {
                     let occ = DateTime { date: d, sec };
                     if occ < dtstart {
