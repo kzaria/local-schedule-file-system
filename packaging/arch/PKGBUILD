@@ -2,7 +2,7 @@
 # PKGBUILD depuis les sources (compile la CLI et l'application Tauri).
 # Pour installer sans compiler, préférez ../arch-bin/PKGBUILD.
 pkgname=agenda
-pkgver=0.2.0
+pkgver=0.2.1
 pkgrel=1
 pkgdesc="Agenda et tâches local-first (Markdown + YAML) : app de bureau Tauri et CLI"
 arch=('x86_64' 'aarch64')

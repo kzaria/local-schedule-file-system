@@ -25,15 +25,21 @@ repo=${GITHUB_REPOSITORY:-kzaria/local-schedule-file-system}
 {
   echo "## Agenda $tag"
   echo
-  echo "Guide d'installation pas à pas : [INSTALLER.md](https://github.com/$repo/blob/$tag/INSTALLER.md)"
+  echo "Agenda et gestionnaire de tâches **local-first** en Markdown + YAML et Rust zéro dépendance."
+  echo "Synchronisable avec Syncthing, Git ou Nextcloud — sans compte ni cloud obligatoire."
+  echo
+  echo "- Guide d'installation : [INSTALLER.md](https://github.com/$repo/blob/$tag/INSTALLER.md)"
+  echo "- Format des fichiers : [docs/AGENDA.md](https://github.com/$repo/blob/$tag/docs/AGENDA.md)"
+  echo "- Agents IA (17 outils MCP + CLI) : [docs/AGENTS-IA.md](https://github.com/$repo/blob/$tag/docs/AGENTS-IA.md)"
+  echo "- **Open-source (MIT) et fork libre** : [CONTRIBUTING.md](https://github.com/$repo/blob/$tag/CONTRIBUTING.md) (la CI recompile Linux, macOS, Android et CLI directement sur votre fork)"
   echo
   echo "| Appareil | Fichier |"
   echo "|---|---|"
   echo "| Arch Linux | \`PKGBUILD\` puis \`makepkg -si\` |"
-  echo "| Linux (autres) | \`Agenda_amd64.AppImage\`, \`Agenda_amd64.deb\` |"
+  echo "| Linux (Debian / Ubuntu / autres) | \`Agenda_amd64.deb\`, \`Agenda_amd64.AppImage\` |"
   echo "| macOS (Apple Silicon et Intel) | \`Agenda_universal.dmg\` (app non signée : clic droit → Ouvrir) |"
   echo "| Android (arm64, armv7) | \`agenda.apk\` |"
-  echo "| CLI / VPS | \`agenda-linux-x86_64\`, \`agenda-linux-aarch64\`, \`agenda-macos-arm64\`, \`agenda-macos-x86_64\` |"
+  echo "| CLI / VPS / MCP | \`agenda-linux-x86_64\`, \`agenda-linux-aarch64\`, \`agenda-macos-arm64\`, \`agenda-macos-x86_64\` |"
   echo
   [ -n "$cert" ] && echo "Certificat de l'APK (SHA-256) : \`$cert\`" && echo
   if [ "$signing" != stable ]; then
@@ -41,5 +47,5 @@ repo=${GITHUB_REPOSITORY:-kzaria/local-schedule-file-system}
     echo "> Une future version signée avec la clé définitive demandera de désinstaller cette app une fois."
     echo
   fi
-  echo "Vérification : \`sha256sum -c SHA256SUMS\`"
+  echo "Vérification : \`sha256sum -c SHA256SUMS --ignore-missing\`"
 } > "$root/dist-notes.md"

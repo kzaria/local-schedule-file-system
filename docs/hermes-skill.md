@@ -38,13 +38,17 @@ d'aucun autre accès : ni réseau, ni reste du disque.
 | `agenda_list` | occurrences d'événements sur une période (`from`, `to` ou `days`) + tâches à échéance |
 | `agenda_free` | créneaux libres (`from`, `to`, `min_minutes`, `day_start`, `day_end`) |
 | `agenda_search` | recherche plein texte, insensible aux accents |
+| `agenda_calendars` | liste les calendriers existants (noms, couleurs, abonnements) |
 | `agenda_add` | ajout en **français naturel** : « Dentiste vendredi 14h-15h @Cabinet #santé » |
 | `agenda_add_event` / `agenda_add_task` | ajout avec des champs explicites |
 | `agenda_get` | un élément complet (champs, notes, révision) |
 | `agenda_update` | modifier des champs (`null` supprime) |
+| `agenda_move` | déplacer / redimensionner un événement ou une seule occurrence (`scope: "one" \| "all"`) |
 | `agenda_complete_task` | terminer / rouvrir une tâche |
 | `agenda_delete` | mettre à la corbeille, ou supprimer une seule occurrence (`occurrence`) |
-| `agenda_tasks` | tâches ouvertes |
+| `agenda_tasks` | tâches ouvertes (ou par statut) |
+| `agenda_conflicts` | lister les conflits de synchronisation champ par champ |
+| `agenda_undo` / `agenda_redo` | annuler ou rétablir la dernière opération |
 
 Équivalents CLI : `agenda brief`, `agenda --json list --from 2026-10-01 --to 2026-10-07`,
 `agenda --json free --min 60`, `agenda add "…"`, `agenda done "mot du titre"`,

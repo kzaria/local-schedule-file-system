@@ -1,4 +1,4 @@
-# Reprise du projet — état au 24 septembre 2026
+# Reprise du projet — état au 27 novembre 2026
 
 Ce document dit ce qui est fait, ce qui est vérifié, ce qui ne l'est pas, et la
 suite. À lire avant toute nouvelle session de travail.
@@ -70,9 +70,8 @@ Téléphone physique réel encore à confirmer par l'utilisateur.
   l'utilisateur. Tant que les secrets `ANDROID_KEYSTORE_B64`,
   `ANDROID_KEYSTORE_PASSWORD`, `ANDROID_KEY_ALIAS` ne sont pas dans le dépôt, la CI
   signe avec une clé **temporaire** (et le dit dans les notes de Release).
-- **Visibilité** : le dépôt était privé ; les liens de Release ne marchent sans
-  compte qu'une fois le dépôt public. Le job Release vérifie chaque lien sans
-  authentification et avertit sinon.
+- **Visibilité** : le dépôt est public ; le job Release vérifie chaque lien de
+  téléchargement sans authentification (code HTTP 200).
 - Le proxy git de l'environnement de développement refusait les tags : la Release
   se déclenche aussi par un commit contenant `[release]` (la CI crée le tag
   `v<version du Cargo.toml>`). Versions à tenir alignées : `Cargo.toml`
