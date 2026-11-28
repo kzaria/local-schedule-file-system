@@ -4,11 +4,11 @@ version = 3
 
 [[package]]
 name = "agenda-cli"
-version = "0.4.0"
+version = "0.4.1"
 dependencies = [
  "agenda-core",
 ]
 
 [[package]]
 name = "agenda-core"
-version = "0.4.0"
+version = "0.4.1"
