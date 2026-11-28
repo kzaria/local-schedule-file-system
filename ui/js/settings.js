@@ -7,7 +7,7 @@ const android = () => window.AgendaAndroid;
 
 function dialog(title, bodyHtml, footHtml = '') {
   const el = h(`<div class="overlay" role="dialog" aria-modal="true"><div class="dialog">
-    <div class="dialog-head"><h2>${esc(title)}</h2><span style="flex:1"></span><button class="btn ghost icon" data-x aria-label="Fermer">${icon('x')}</button></div>
+    <div class="dialog-head"><h2>${esc(title)}</h2><span style="flex:1"></span><button class="btn ghost icon" data-x aria-label="Close">${icon('x')}</button></div>
     <div class="dialog-body">${bodyHtml}</div>${footHtml ? `<div class="dialog-foot">${footHtml}</div>` : ''}</div></div>`);
   const close = () => {
     el.remove();
@@ -37,26 +37,26 @@ export function openSettings(app) {
   const subs = S.calendars.filter((c) => c.readonly);
   const own = S.calendars.filter((c) => !c.readonly);
   const folderHtml = hi.host === 'serve'
-    ? `<p class="note">Servi par <code>agenda serve</code> depuis <b>${esc(S.info?.path || '')}</b>.</p>`
-    : `<div class="field-row"><code style="flex:1;overflow-wrap:anywhere">${esc(S.info?.path || '—')}</code><button class="btn" data-folder>${icon('folder')}Changer…</button></div>
-       ${android() ? `<p class="note">Accès à tous les fichiers : <b>${android().hasStorageAccess() ? 'autorisé' : 'non autorisé'}</b> <button class="btn" data-perm style="margin-left:6px">Réglages Android</button></p>` : ''}`;
-  const { el, close } = dialog('Réglages', `
-    <section class="set-group"><h3>Apparence</h3>
-      <div class="field-row" style="gap:14px"><div class="segmented" id="set-theme">${[['auto', 'Auto'], ['light', 'Clair'], ['dark', 'Sombre']].map(([k, l]) => `<button data-v="${k}" aria-pressed="${theme === k}">${l}</button>`).join('')}</div>
+    ? `<p class="note">Served by <code>agenda serve</code> from <b>${esc(S.info?.path || '')}</b>.</p>`
+    : `<div class="field-row"><code style="flex:1;overflow-wrap:anywhere">${esc(S.info?.path || '—')}</code><button class="btn" data-folder>${icon('folder')}Change…</button></div>
+       ${android() ? `<p class="note">All files access: <b>${android().hasStorageAccess() ? 'granted' : 'not granted'}</b> <button class="btn" data-perm style="margin-left:6px">Android settings</button></p>` : ''}`;
+  const { el, close } = dialog('Settings', `
+    <section class="set-group"><h3>Appearance</h3>
+      <div class="field-row" style="gap:14px"><div class="segmented" id="set-theme">${[['auto', 'Auto'], ['light', 'Light'], ['dark', 'Dark']].map(([k, l]) => `<button data-v="${k}" aria-pressed="${theme === k}">${l}</button>`).join('')}</div>
       <div class="swatches" id="set-accent">${ACCENTS.map(([k, c]) => `<button data-v="${k}" style="--c:${c}" aria-label="${k}" aria-pressed="${(p.accent || 'violet') === k}"></button>`).join('')}</div></div></section>
-    <section class="set-group"><h3>Dossier de l'agenda</h3>${folderHtml}</section>
-    <section class="set-group"><h3>Calendriers</h3><div class="list-edit" id="set-cals">
-      ${own.map((c) => `<div class="item"><input type="color" value="${esc(c.color)}" data-cal="${esc(c.name)}" aria-label="Couleur de ${esc(c.title)}"><span style="flex:1">${esc(c.title)} <small class="note">${c.count} élément(s)</small></span>${showToggle(app, c)}</div>`).join('')}
-      </div><form class="field-row" id="set-newcal" style="margin-top:8px"><input class="input grow" name="n" placeholder="Nouveau calendrier (ex. Travail)"><input type="color" name="c" value="#2f7cf6" aria-label="Couleur"><button class="btn">Ajouter</button></form></section>
-    <section class="set-group"><h3>Abonnements (lecture seule)</h3><div class="list-edit">
-      ${subs.map((c) => `<div class="item"><i class="swatch" style="width:12px;height:12px;border-radius:4px;background:${esc(c.color)}"></i><span style="flex:1;min-width:0;overflow:hidden;text-overflow:ellipsis">${esc(c.title)} <small class="note">${esc(c.url || '')}</small></span>${showToggle(app, c)}</div>`).join('') || '<p class="note" style="margin:0">Aucun. Ajoutez l’URL d’un calendrier .ics (webcal://… ou https://…).</p>'}
-      </div><form class="field-row" id="set-newsub" style="margin-top:8px"><input class="input" name="n" placeholder="Nom" style="width:120px"><input class="input grow" name="u" placeholder="https://… ou webcal://…"><button class="btn">S’abonner</button></form>
-      ${subs.length ? `<button class="btn" data-subs style="margin-top:8px">${icon('refresh')}Actualiser maintenant</button>` : ''}</section>
-    <section class="set-group"><h3>Rappels</h3><p class="note" style="margin:0 0 8px">${esc(reminderText(app))}</p><button class="btn" data-test>${icon('bell')}Tester une notification</button></section>
-    <section class="set-group"><h3>Import / export iCalendar</h3><div class="field-row"><button class="btn" data-import>${icon('upload')}Importer un .ics</button><button class="btn" data-export>${icon('download')}Exporter en .ics</button></div>
-      ${hi.host === 'serve' ? `<p class="note">Flux à ajouter dans un autre agenda : <code>${esc(location.origin)}/agenda.ics</code></p>` : ''}</section>
-    <section class="set-group"><h3>À propos</h3><p class="note" style="margin:0">Agenda ${esc(hi.version || '')} · fuseau ${esc(S.info?.timezone || '')} · ${S.info?.events ?? 0} événements, ${S.info?.tasks ?? 0} tâches<br>
-      Les données sont des fichiers Markdown : rien n’est envoyé nulle part. <a href="#" data-keys>Raccourcis clavier</a></p></section>`);
+    <section class="set-group"><h3>Agenda folder</h3>${folderHtml}</section>
+    <section class="set-group"><h3>Calendars</h3><div class="list-edit" id="set-cals">
+      ${own.map((c) => `<div class="item"><input type="color" value="${esc(c.color)}" data-cal="${esc(c.name)}" aria-label="Color for ${esc(c.title)}"><span style="flex:1">${esc(c.title)} <small class="note">${c.count} item(s)</small></span>${showToggle(app, c)}</div>`).join('')}
+      </div><form class="field-row" id="set-newcal" style="margin-top:8px"><input class="input grow" name="n" placeholder="New calendar (e.g. Work)"><input type="color" name="c" value="#2f7cf6" aria-label="Color"><button class="btn">Add</button></form></section>
+    <section class="set-group"><h3>Subscriptions (read-only)</h3><div class="list-edit">
+      ${subs.map((c) => `<div class="item"><i class="swatch" style="width:12px;height:12px;border-radius:4px;background:${esc(c.color)}"></i><span style="flex:1;min-width:0;overflow:hidden;text-overflow:ellipsis">${esc(c.title)} <small class="note">${esc(c.url || '')}</small></span>${showToggle(app, c)}</div>`).join('') || '<p class="note" style="margin:0">None. Add an .ics calendar URL (webcal://… or https://…).</p>'}
+      </div><form class="field-row" id="set-newsub" style="margin-top:8px"><input class="input" name="n" placeholder="Name" style="width:120px"><input class="input grow" name="u" placeholder="https://… or webcal://…"><button class="btn">Subscribe</button></form>
+      ${subs.length ? `<button class="btn" data-subs style="margin-top:8px">${icon('refresh')}Refresh now</button>` : ''}</section>
+    <section class="set-group"><h3>Reminders</h3><p class="note" style="margin:0 0 8px">${esc(reminderText(app))}</p><button class="btn" data-test>${icon('bell')}Test notification</button></section>
+    <section class="set-group"><h3>iCalendar import / export</h3><div class="field-row"><button class="btn" data-import>${icon('upload')}Import .ics</button><button class="btn" data-export>${icon('download')}Export .ics</button></div>
+      ${hi.host === 'serve' ? `<p class="note">Feed URL for another calendar app: <code>${esc(location.origin)}/agenda.ics</code></p>` : ''}</section>
+    <section class="set-group"><h3>About</h3><p class="note" style="margin:0">Agenda ${esc(hi.version || '')} · timezone ${esc(S.info?.timezone || '')} · ${S.info?.events ?? 0} events, ${S.info?.tasks ?? 0} tasks<br>
+      Your data is stored as plain Markdown files: nothing is sent anywhere. <a href="#" data-keys>Keyboard shortcuts</a></p></section>`);
 
   el.querySelector('#set-theme').onclick = (e) => {
     const b = e.target.closest('[data-v]');
@@ -84,14 +84,14 @@ export function openSettings(app) {
     };
   });
   el.querySelectorAll('#set-cals input[type=color]').forEach((inp) => {
-    inp.onchange = () => app.act('calendar_save', { name: inp.dataset.cal, fields: { color: inp.value } }, 'Couleur modifiée');
+    inp.onchange = () => app.act('calendar_save', { name: inp.dataset.cal, fields: { color: inp.value } }, 'Color updated');
   });
   el.querySelector('#set-newcal').onsubmit = async (e) => {
     e.preventDefault();
     const f = e.target;
     const n = f.n.value.trim();
     if (!n) return;
-    await app.act('calendar_save', { name: n, fields: { title: n, color: f.c.value } }, `Calendrier « ${n} » créé`).catch(() => {});
+    await app.act('calendar_save', { name: n, fields: { title: n, color: f.c.value } }, `Created calendar "${n}"`).catch(() => {});
     close();
     openSettings(app);
   };
@@ -100,7 +100,7 @@ export function openSettings(app) {
     const f = e.target;
     const n = f.n.value.trim();
     const u = f.u.value.trim();
-    if (!n || !/^(https?|webcal):\/\//.test(u)) return app.error('Nom et URL (https:// ou webcal://) requis');
+    if (!n || !/^(https?|webcal):\/\//.test(u)) return app.error('Name and URL (https:// or webcal://) are required');
     try {
       await app.act('calendar_save', { name: n, fields: { title: n, url: u } }, false);
       await updateSubscriptions(app);
@@ -127,17 +127,17 @@ export function openSettings(app) {
 /** Interrupteur « afficher » d'un calendrier (masquage local, propre à cet appareil). */
 function showToggle(app, c) {
   const on = !(app.prefs.hiddenCals || []).includes(c.name);
-  return `<label class="toggle" title="Afficher dans l'agenda"><input type="checkbox" data-show="${esc(c.name)}" ${on ? 'checked' : ''} aria-label="Afficher ${esc(c.title)}"></label>`;
+  return `<label class="toggle" title="Show in calendar"><input type="checkbox" data-show="${esc(c.name)}" ${on ? 'checked' : ''} aria-label="Show ${esc(c.title)}"></label>`;
 }
 
 function reminderText(app) {
   const n = window.__TAURI__?.notification;
-  if (app.host.android) return 'Les rappels sont programmés dans Android pour les 7 prochains jours : ils arrivent même application fermée. Ouvrez l’application de temps en temps pour prendre en compte les nouveaux éléments synchronisés.';
-  if (n) return 'Notifications du système tant que l’application est ouverte. Pour les recevoir application fermée : service « agenda remind ».';
-  return 'Notifications du navigateur tant que cette page est ouverte ; sinon « agenda remind » (notify-send, ntfy…).';
+  if (app.host.android) return 'Reminders are scheduled in Android for the next 7 days and fire even when the app is closed. Open the app occasionally to schedule newly synced items.';
+  if (n) return 'System notifications while the app is open. For background reminders when closed, run the `agenda remind` service.';
+  return 'Browser notifications while this tab is open; otherwise run `agenda remind` (notify-send, ntfy…).';
 }
 
-// ------------------------------------------------------------ conflits
+// ------------------------------------------------------------ conflicts
 export async function openConflicts(app) {
   let list;
   try {
@@ -146,13 +146,13 @@ export async function openConflicts(app) {
     return app.error(e);
   }
   const body = list.length
-    ? list.map((c, i) => `<div class="conflict" data-i="${i}"><div><b>${esc(c.title || c.original)}</b> <span class="pill">${c.source === 'syncthing' ? 'Syncthing' : 'modification simultanée'}</span><br><small class="note">${esc(c.path)}</small></div>
-      ${c.fields.length ? `<table><tr><th>Champ</th><th>Version actuelle</th><th>Autre version</th></tr>${c.fields.map((f) => `<tr><td>${esc(f.field)}</td>
+    ? list.map((c, i) => `<div class="conflict" data-i="${i}"><div><b>${esc(c.title || c.original)}</b> <span class="pill">${c.source === 'syncthing' ? 'Syncthing' : 'concurrent edit'}</span><br><small class="note">${esc(c.path)}</small></div>
+      ${c.fields.length ? `<table><tr><th>Field</th><th>Current version</th><th>Other version</th></tr>${c.fields.map((f) => `<tr><td>${esc(f.field)}</td>
         <td><label><input type="radio" name="c${i}-${esc(f.field)}" value="original" checked> ${esc(show(f.original))}</label></td>
-        <td><label><input type="radio" name="c${i}-${esc(f.field)}" value="conflict"> ${esc(show(f.conflict))}</label></td></tr>`).join('')}</table>` : '<p class="note" style="margin:0">Contenu identique : la copie peut être retirée sans perte.</p>'}
-      <div class="field-row"><button class="btn primary" data-apply>Appliquer ce choix</button><button class="btn" data-keep="conflict">Garder l'autre version</button></div></div>`).join('')
-    : '<p class="note">Aucun conflit : tout est synchronisé.</p>';
-  const { el, close } = dialog('Conflits de synchronisation', `<p class="note" style="margin:0">Deux appareils ont modifié le même élément. Choisissez champ par champ ; la version écartée est placée dans <code>.trash/</code>.</p>${body}`);
+        <td><label><input type="radio" name="c${i}-${esc(f.field)}" value="conflict"> ${esc(show(f.conflict))}</label></td></tr>`).join('')}</table>` : '<p class="note" style="margin:0">Identical content: the copy can be removed safely.</p>'}
+      <div class="field-row"><button class="btn primary" data-apply>Apply selection</button><button class="btn" data-keep="conflict">Keep other version</button></div></div>`).join('')
+    : '<p class="note">No conflicts: everything is in sync.</p>';
+  const { el, close } = dialog('Sync conflicts', `<p class="note" style="margin:0">Two devices edited the same item. Pick field by field; the discarded version is moved to <code>.trash/</code>.</p>${body}`);
   el.addEventListener('click', async (e) => {
     const box = e.target.closest('.conflict');
     if (!box) return;
@@ -166,7 +166,7 @@ export async function openConflicts(app) {
     }
     if (!keep) return;
     try {
-      await app.act('conflict_resolve', { path: c.path, keep }, 'Conflit résolu');
+      await app.act('conflict_resolve', { path: c.path, keep }, 'Conflict resolved');
       const n = (await app.call('info')).conflicts;
       app.showConflicts(n);
       close();
@@ -177,7 +177,7 @@ export async function openConflicts(app) {
 
 const show = (v) => (v === null || v === undefined ? '∅' : String(v).length > 140 ? String(v).slice(0, 140) + '…' : String(v));
 
-// ------------------------------------------------------------ import / export / abonnements
+// ------------------------------------------------------------ import / export / subscriptions
 export function importIcs(app) {
   const inp = h('<input type="file" accept=".ics,text/calendar" hidden>');
   document.body.append(inp);
@@ -188,7 +188,7 @@ export function importIcs(app) {
     const text = await f.text();
     try {
       const r = await app.act('ics_import', { text }, false);
-      app.toast(`${r.created} élément(s) importé(s)${r.skipped ? `, ${r.skipped} déjà présent(s)` : ''}`, { undo: r.created > 0 });
+      app.toast(`Imported ${r.created} item(s)${r.skipped ? `, ${r.skipped} already present` : ''}`, { undo: r.created > 0 });
     } catch (e) {}
   };
   inp.click();
@@ -200,7 +200,7 @@ export async function exportIcs(app) {
     const name = `agenda-${ds(todayN())}.ics`;
     if (app.host.tauri) {
       const path = await app.call('save_file', { name, text });
-      if (path) app.toast(`Exporté : ${path}`);
+      if (path) app.toast(`Exported: ${path}`);
       return;
     }
     const url = URL.createObjectURL(new Blob([text], { type: 'text/calendar' }));
@@ -215,37 +215,37 @@ export async function exportIcs(app) {
 }
 
 export async function updateSubscriptions(app) {
-  app.toast('Actualisation des abonnements…');
+  app.toast('Refreshing subscriptions…');
   try {
     const r = await app.mutate('sub_update');
     const ok = r.filter((x) => !x.error);
     const ko = r.filter((x) => x.error);
     await app.refresh();
-    if (ko.length) app.toast(`${ko[0].name} : ${ko[0].error}`, { error: true });
-    else app.toast(`${ok.length} abonnement(s) à jour`);
+    if (ko.length) app.toast(`${ko[0].name}: ${ko[0].error}`, { error: true });
+    else app.toast(`${ok.length} subscription(s) updated`);
   } catch (e) {
     app.error(e);
   }
 }
 
 export function showShortcuts() {
-  dialog('Raccourcis et syntaxe', `
-    <section class="set-group"><h3>Clavier</h3><table style="width:100%;font-size:13px;border-collapse:collapse">
-      ${[['N', 'nouvel élément (langage naturel)'], ['Ctrl K ou /', 'rechercher, créer, commandes'], ['T', "aujourd'hui"], ['← → ou J K', 'période précédente / suivante'], ['P 3 S M X', 'vues Planning, 3 jours, Semaine, Mois, Tâches'], ['Ctrl Z / Ctrl ⇧ Z', 'annuler / rétablir'], ['Tab (palette)', 'événement ⇄ tâche'], ['Ctrl Entrée (fiche)', 'enregistrer']]
+  dialog('Shortcuts & syntax', `
+    <section class="set-group"><h3>Keyboard</h3><table style="width:100%;font-size:13px;border-collapse:collapse">
+      ${[['N', 'new item (natural language)'], ['Ctrl K or /', 'search, create, commands'], ['T', 'today'], ['← → or J K', 'previous / next period'], ['P 3 W M X', 'Schedule, 3 days, Week, Month, Tasks'], ['Ctrl Z / Ctrl ⇧ Z', 'undo / redo'], ['Tab (palette)', 'event ⇄ task'], ['Ctrl Enter (editor)', 'save']]
         .map(([k, d]) => `<tr><td style="padding:5px 0"><span class="kbd">${k}</span></td><td>${d}</td></tr>`).join('')}</table></section>
-    <section class="set-group"><h3>Saisie naturelle</h3><p class="note" style="margin:0;line-height:1.8">
-      « Dentiste vendredi 14h-15h @Cabinet #santé »<br>« Sport tous les mardis 18h30 pendant 1h30 »<br>« Rapport demain !haute »<br>
-      « Vacances du 20 au 24 octobre » · « Club le premier mardi du mois 20h » · « Loyer tous les 5 du mois »<br>
-      <b>@</b>lieu · <b>#</b>mot-clé · <b>!</b>haute/basse · <b>+</b>calendrier · « rappel 15min » · « jusqu'au 19 décembre » · « 5 fois »</p></section>
-    <section class="set-group"><h3>Souris et doigt</h3><p class="note" style="margin:0">Glisser un événement pour le déplacer, tirer son bord bas pour changer la durée, sélectionner un créneau vide pour créer. Au doigt : appui long sur un événement puis glisser ; un appui sur une case vide propose « + Nouveau ». Balayer à gauche ou à droite change de période (ou de colonne dans Tâches) ; pour changer le statut d'une tâche, appui long puis la déposer sur un onglet.</p></section>`);
+    <section class="set-group"><h3>Natural language (EN &amp; FR)</h3><p class="note" style="margin:0;line-height:1.8">
+      "Dentist Friday 2pm-3pm @Clinic #health"<br>"Gym every Tuesday 6:30pm for 1h30"<br>"Submit report tomorrow !high ~45m"<br>
+      "Vacation Oct 20 to Oct 24" · "Club first Tuesday of the month 8pm" · "Rent every 5th of the month"<br>
+      <b>@</b>location · <b>#</b>tag · <b>!</b>high/low · <b>+</b>calendar · <b>~</b>estimate · "remind 15m" · "until Dec 19" · "5 times"</p></section>
+    <section class="set-group"><h3>Mouse &amp; touch</h3><p class="note" style="margin:0">Drag an event to move it, drag its bottom edge to resize, drag on an empty slot to create. On touch: long-press an event to drag; tap an empty slot for "+ New". Swipe left/right to switch periods (or columns in Tasks); long-press a task and drop it on a status tab to change its status.</p></section>`);
 }
 
-// ------------------------------------------------------------ dossier
+// ------------------------------------------------------------ folder
 async function openPath(app, path, create) {
   try {
     await app.call('open', { path, create });
     await app.opened();
-    app.toast(`Dossier ouvert : ${path}`);
+    app.toast(`Opened folder: ${path}`);
     return true;
   } catch (e) {
     app.error(e);
@@ -253,8 +253,6 @@ async function openPath(app, path, create) {
   }
 }
 
-// Android : le pont Kotlin renvoie le résultat du sélecteur système via
-// window.__agendaPickedFolder — {path}, {error} ou null (annulé).
 function pickFolderAndroid() {
   return new Promise((resolve) => {
     window.__agendaPickedFolder = (r) => {
@@ -284,9 +282,9 @@ export async function chooseFolder(app) {
       try {
         await app.call('open', { path, create: false });
         await app.opened();
-        app.toast(`Dossier ouvert : ${path}`);
+        app.toast(`Opened folder: ${path}`);
       } catch (e) {
-        const ok = await app.choose('Nouveau dossier agenda ?', `${e.message}`, [{ label: 'Créer un agenda ici', value: true, primary: true }]);
+        const ok = await app.choose('Initialize agenda folder?', `${e.message}`, [{ label: 'Create agenda here', value: true, primary: true }]);
         if (ok) await openPath(app, path, true);
       }
       return;
@@ -301,7 +299,7 @@ export async function chooseFolder(app) {
       await app.call('open', { path, create: false });
       await app.opened();
     } catch (e) {
-      const ok = await app.choose('Nouveau dossier agenda ?', `${e.message}`, [{ label: 'Créer un agenda ici', value: true, primary: true }]);
+      const ok = await app.choose('Initialize agenda folder?', `${e.message}`, [{ label: 'Create agenda here', value: true, primary: true }]);
       if (ok) await openPath(app, path, true);
     }
   } catch (e) {
@@ -317,15 +315,15 @@ export function renderOnboarding(app, el, again = false) {
   const desktop = app.host.tauri && !a;
   el.innerHTML = `<div class="onboard"><div class="onboard-card">
     <img src="icon.png" alt="">
-    <h1>${again ? 'Changer de dossier' : 'Bienvenue'}</h1>
-    <p>Votre agenda est un simple dossier de fichiers Markdown, synchronisé par vos soins (Syncthing…). Choisissez-le, ou créez-en un nouveau.</p>
-    ${a && !a.hasStorageAccess() ? `<div class="warn-box">Pour lire le dossier Syncthing, l'application a besoin de l'accès à tous les fichiers.<br><button class="btn primary" data-perm style="margin-top:8px">Autoriser l'accès</button></div>` : ''}
-    ${desktop ? `<button class="btn primary" data-pick>${icon('folder')}Choisir le dossier…</button>` : `
-      ${a && typeof a.pickFolder === 'function' ? `<button class="btn primary" data-browse style="margin-bottom:10px">${icon('folder')}Parcourir les dossiers…</button>` : ''}
-      <div class="field"><label for="ob-path">Chemin du dossier</label><input id="ob-path" class="input" value="${esc(hi.dir || suggestions[0] || '')}" placeholder="/chemin/vers/agenda" autocapitalize="off" spellcheck="false">
+    <h1>${again ? 'Switch folder' : 'Welcome'}</h1>
+    <p>Your agenda is a plain folder of Markdown files synced however you like (Syncthing, Git…). Choose an existing folder or create a new one.</p>
+    ${a && !a.hasStorageAccess() ? `<div class="warn-box">To read your Syncthing folder, Agenda needs access to all files.<br><button class="btn primary" data-perm style="margin-top:8px">Grant access</button></div>` : ''}
+    ${desktop ? `<button class="btn primary" data-pick>${icon('folder')}Choose folder…</button>` : `
+      ${a && typeof a.pickFolder === 'function' ? `<button class="btn primary" data-browse style="margin-bottom:10px">${icon('folder')}Browse folders…</button>` : ''}
+      <div class="field"><label for="ob-path">Folder path</label><input id="ob-path" class="input" value="${esc(hi.dir || suggestions[0] || '')}" placeholder="/path/to/agenda" autocapitalize="off" spellcheck="false">
       <div class="suggest">${suggestions.map((s) => `<button data-s="${esc(s)}">${esc(s)}</button>`).join('')}</div></div>
-      <div class="field-row" style="justify-content:center"><button class="btn ${a && typeof a.pickFolder === 'function' ? '' : 'primary'}" data-open>Ouvrir</button><button class="btn" data-create>Créer un agenda ici</button></div>`}
-    ${again ? '<button class="btn ghost" data-cancel>Annuler</button>' : ''}
+      <div class="field-row" style="justify-content:center"><button class="btn ${a && typeof a.pickFolder === 'function' ? '' : 'primary'}" data-open>Open</button><button class="btn" data-create>Create agenda here</button></div>`}
+    ${again ? '<button class="btn ghost" data-cancel>Cancel</button>' : ''}
   </div></div>`;
   el.querySelector('[data-pick]')?.addEventListener('click', () => chooseFolder(app));
   el.querySelector('[data-browse]')?.addEventListener('click', () => chooseFolder(app));

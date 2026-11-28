@@ -203,25 +203,25 @@ impl Store {
     pub fn open(root: &Path, create: bool, local: Tz) -> Result<Store, String> {
         if !root.exists() {
             if !create {
-                return Err(format!("le dossier {} n'existe pas", root.display()));
+                return Err(format!("folder {} does not exist", root.display()));
             }
-            fs::create_dir_all(root).map_err(|e| format!("création de {} : {e}", root.display()))?;
+            fs::create_dir_all(root).map_err(|e| format!("failed to create {}: {e}", root.display()))?;
         }
         if !root.is_dir() {
-            return Err(format!("{} n'est pas un dossier", root.display()));
+            return Err(format!("{} is not a folder", root.display()));
         }
         let looks_like_agenda = ["events", "tasks", "calendars", "AGENDA.md"].iter().any(|d| root.join(d).exists());
         let empty = fs::read_dir(root).map(|mut r| r.next().is_none()).unwrap_or(false);
         if !looks_like_agenda && !empty && !create {
             return Err(format!(
-                "{} ne ressemble pas à un dossier agenda (ni events/, ni tasks/, ni AGENDA.md). Utilisez « créer » pour l'initialiser.",
+                "{} does not look like an agenda folder (no events/, tasks/, or AGENDA.md). Use `agenda init` or create mode to initialize it.",
                 root.display()
             ));
         }
         for d in ["events", "tasks", "calendars"] {
             let p = root.join(d);
             if !p.exists() {
-                fs::create_dir_all(&p).map_err(|e| format!("création de {} : {e}", p.display()))?;
+                fs::create_dir_all(&p).map_err(|e| format!("failed to create {}: {e}", p.display()))?;
             }
         }
         if !root.join("AGENDA.md").exists() {
@@ -232,8 +232,8 @@ impl Store {
             .unwrap_or(false);
         if !has_calendar {
             atomic_write(
-                &root.join("calendars/perso.md"),
-                b"---\ntitle: Perso\ncolor: \"#6d5dfc\"\nalarm: [15m]\n---\n",
+                &root.join("calendars/personal.md"),
+                b"---\ntitle: Personal\ncolor: \"#6d5dfc\"\nalarm: [15m]\n---\n",
             )?;
         }
         let mut s = Store {
@@ -1266,7 +1266,7 @@ pub mod tests {
         let dir = tmpdir("crud");
         let mut s = open(&dir);
         assert!(dir.join("AGENDA.md").exists());
-        assert!(dir.join("calendars/perso.md").exists());
+        assert!(dir.join("calendars/personal.md").exists());
         let mut op = Op::new("créer");
         let id = s
             .create(

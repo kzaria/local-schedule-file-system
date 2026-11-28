@@ -1,203 +1,248 @@
-<p align="center"><img src="assets/icon.png" width="96" alt="Icône Agenda"></p>
+<p align="center"><img src="assets/icon.png" width="96" alt="Agenda icon"></p>
 
 <h1 align="center">Agenda</h1>
 
-<p align="center">Agenda et gestionnaire de tâches <b>local-first</b> en Markdown + Rust :<br>
-un dossier de fichiers texte synchronisé comme vous voulez (Syncthing, Git, Nextcloud…),<br>
-une application native Linux, macOS et Android, une CLI statique et un serveur MCP pour les agents IA.<br>
-<b>Open-source (MIT) — conçu pour être forké, personnalisé et auto-hébergé.</b></p>
+<p align="center"><b>Local-first, AI-native calendar &amp; task manager</b> built in zero-dependency Rust + Tauri 2.<br>
+A calm, simple app for humans on Linux, macOS, Android &amp; web.<br>
+A maximally composable, token-efficient engine underneath for AI agents (CLI + 21-tool MCP + plain Markdown+YAML).<br>
+<b>Open-source (MIT) — built to be forked, self-hosted, and owned for life.</b></p>
 
 <p align="center">
-<a href="https://github.com/kzaria/local-schedule-file-system/releases/latest"><img alt="Dernière version" src="https://img.shields.io/github/v/release/kzaria/local-schedule-file-system"></a>
-<a href="LICENSE-MIT"><img alt="Licence MIT" src="https://img.shields.io/badge/licence-MIT-blue"></a>
-<a href="CONTRIBUTING.md"><img alt="Fork libre" src="https://img.shields.io/badge/fork-bienvenu-14a37f"></a>
+<a href="https://github.com/kzaria/local-schedule-file-system/releases/latest"><img alt="Latest release" src="https://img.shields.io/github/v/release/kzaria/local-schedule-file-system"></a>
+<a href="LICENSE-MIT"><img alt="MIT License" src="https://img.shields.io/badge/license-MIT-blue"></a>
+<a href="llms.txt"><img alt="AI Agent Ready" src="https://img.shields.io/badge/AI_agents-llms.txt-7c3aed"></a>
+<a href="CONTRIBUTING.md"><img alt="Fork friendly" src="https://img.shields.io/badge/fork-welcome-14a37f"></a>
 </p>
 
 <p align="center">
-<a href="INSTALLER.md"><b>Guide d'installation</b></a> ·
-<a href="docs/AGENDA.md">Format des fichiers</a> ·
-<a href="docs/AGENTS-IA.md">Agents IA (MCP / CLI)</a> ·
-<a href="CONTRIBUTING.md">Forker &amp; personnaliser</a> ·
-<a href="https://github.com/kzaria/local-schedule-file-system/releases/latest">Téléchargements</a>
+<a href="INSTALL.md"><b>Install Guide</b></a> ·
+<a href="llms.txt"><b>Autonomous Agent Setup (llms.txt)</b></a> ·
+<a href="docs/AI-AGENTS.md">AI Agents (CLI &amp; MCP)</a> ·
+<a href="docs/AGENDA.md">File Format</a> ·
+<a href="CONTRIBUTING.md">Fork &amp; Customize</a> ·
+<a href="https://github.com/kzaria/local-schedule-file-system/releases/latest">Releases</a>
 </p>
-
-> **English summary** — *Local-first calendar & task manager built in zero-dependency Rust + Tauri 2: every event and task is a plain Markdown+YAML file you sync however you like (Syncthing, Git, rsync…). Designed around orthogonal composable building blocks (URLs, nested folders, `refile` with link updates, `parent`/`links`, `due`/`scheduled`/`defer`/`estimate`, custom YAML queries, atomic `batch`) with prebuilt apps for Linux, macOS & Android, a 1.6 MB static CLI, a self-hosted web UI + `/agenda.ics` feed, and a 21-tool MCP server for AI agents. MIT licensed and **built to be forked** — the included GitHub Actions CI automatically builds all desktop, mobile and CLI artifacts on your own fork.*
 
 ---
 
-## Télécharger
+## Why Agenda?
 
-Rien à compiler : tous les binaires sont prêts dans la [dernière Release](https://github.com/kzaria/local-schedule-file-system/releases/latest).
-Guide pas à pas par plateforme : [INSTALLER.md](INSTALLER.md).
+Most calendar apps force a trade-off: either a pleasant GUI trapped behind a cloud API, or raw text files with no real calendar UI. **Agenda separates the two cleanly without compromise:**
 
-| Appareil | Fichier | Installation |
+- **For humans** — a fast, uncluttered calendar & task app (Week, Month, Agenda, Tasks, command palette `Ctrl+K`, natural language entry in English & French, light/dark themes, native reminders).
+- **For AI agents** — a composable, zero-dependency backend where an agent can request *only* 2 fields of 1 task in 10 tokens, pull an entire week of recurring events + ICS subscriptions + tasks + full notes in 1 call, query arbitrary custom YAML metadata, or create an entire project tree atomically with 1 undo step.
+- **For longevity** — every event and task is a plain UTF-8 Markdown file with YAML front matter in a folder you own. Sync it with Syncthing, Git, Nextcloud, or rsync. Zero cloud account, zero vendor lock-in.
+
+---
+
+## Quick Start
+
+### Option A — Let your AI agent install & set it up autonomously
+
+Paste this prompt into **Claude Code, Cursor, OpenCode, Codex, Devin, Hermes**, or any agent with terminal access:
+
+> Read `https://raw.githubusercontent.com/kzaria/local-schedule-file-system/main/llms.txt` and install and configure Agenda for me.
+
+The agent uses [`llms.txt`](llms.txt) and [`install.sh`](install.sh) to detect your OS/arch, download and SHA-256 verify the static binary (no `sudo`), initialize your folder, and wire up CLI/MCP automatically.
+
+### Option B — One-line CLI install (Linux & macOS, no `sudo`)
+
+```sh
+curl -fsSL https://raw.githubusercontent.com/kzaria/local-schedule-file-system/main/install.sh | sh -s -- --dir ~/agenda
+```
+
+Pass `--desktop` or `--android` to also download and verify the native app, or `--mcp claude-code|claude-desktop|cursor|opencode|hermes` to configure MCP.
+
+### Option C — Direct binary downloads
+
+Nothing to compile: prebuilt binaries are published on every [GitHub Release](https://github.com/kzaria/local-schedule-file-system/releases/latest). Full platform guide in [`INSTALL.md`](INSTALL.md).
+
+| Platform | File | Install |
 |---|---|---|
-| **Android** (arm64, armv7) | [`agenda.apk`](https://github.com/kzaria/local-schedule-file-system/releases/latest/download/agenda.apk) | Ouvrir le fichier → autoriser la source → **Installer** |
-| **Arch Linux** | [`PKGBUILD`](https://github.com/kzaria/local-schedule-file-system/releases/latest/download/PKGBUILD) | `makepkg -si` (installe app + CLI + rappels) |
-| **Linux (Debian, Ubuntu, autres)** | [`.deb`](https://github.com/kzaria/local-schedule-file-system/releases/latest/download/Agenda_amd64.deb) · [`.AppImage`](https://github.com/kzaria/local-schedule-file-system/releases/latest/download/Agenda_amd64.AppImage) | `sudo apt install ./Agenda_amd64.deb` ou `chmod +x` sur l'AppImage |
-| **macOS** (Apple Silicon & Intel) | [`Agenda_universal.dmg`](https://github.com/kzaria/local-schedule-file-system/releases/latest/download/Agenda_universal.dmg) | Glisser dans Applications, puis clic droit → **Ouvrir** (app non signée Apple) |
-| **CLI / Serveur / VPS** | [Linux x86_64](https://github.com/kzaria/local-schedule-file-system/releases/latest/download/agenda-linux-x86_64) · [aarch64](https://github.com/kzaria/local-schedule-file-system/releases/latest/download/agenda-linux-aarch64) · [macOS arm64](https://github.com/kzaria/local-schedule-file-system/releases/latest/download/agenda-macos-arm64) | Binaire statique autonome, aucune dépendance |
-| Vérification | [`SHA256SUMS`](https://github.com/kzaria/local-schedule-file-system/releases/latest/download/SHA256SUMS) | `sha256sum -c SHA256SUMS --ignore-missing` |
+| **Android** (arm64, armv7) | [`agenda.apk`](https://github.com/kzaria/local-schedule-file-system/releases/latest/download/agenda.apk) | Open APK → allow source → **Install** |
+| **Arch Linux** | [`PKGBUILD`](https://github.com/kzaria/local-schedule-file-system/releases/latest/download/PKGBUILD) | `makepkg -si` (desktop app + CLI + reminder service) |
+| **Debian / Ubuntu / Linux** | [`.deb`](https://github.com/kzaria/local-schedule-file-system/releases/latest/download/Agenda_amd64.deb) · [`.AppImage`](https://github.com/kzaria/local-schedule-file-system/releases/latest/download/Agenda_amd64.AppImage) | `sudo apt install ./Agenda_amd64.deb` or `chmod +x` on the AppImage |
+| **macOS** (Apple Silicon & Intel) | [`Agenda_universal.dmg`](https://github.com/kzaria/local-schedule-file-system/releases/latest/download/Agenda_universal.dmg) | Drag to Applications, right-click → **Open** (unsigned) |
+| **CLI / Server / VPS** | [Linux x86_64](https://github.com/kzaria/local-schedule-file-system/releases/latest/download/agenda-linux-x86_64) · [aarch64](https://github.com/kzaria/local-schedule-file-system/releases/latest/download/agenda-linux-aarch64) · [macOS arm64](https://github.com/kzaria/local-schedule-file-system/releases/latest/download/agenda-macos-arm64) · [x86_64](https://github.com/kzaria/local-schedule-file-system/releases/latest/download/agenda-macos-x86_64) | Single ~1.6 MB static binary, zero dependencies |
+| Checksums | [`SHA256SUMS`](https://github.com/kzaria/local-schedule-file-system/releases/latest/download/SHA256SUMS) | `sha256sum -c SHA256SUMS --ignore-missing` |
 
-## Captures
+---
 
-![Vue semaine](docs/captures/capture-semaine.png)
+## Screenshots
 
-| Mois | Planning | Tâches |
+![Week view](docs/captures/capture-semaine.png)
+
+| Month | Agenda | Tasks |
 |---|---|---|
-| ![Mois](docs/captures/capture-mois.png) | ![Jour](docs/captures/capture-jour.png) | ![Tâches](docs/captures/capture-taches.png) |
+| ![Month](docs/captures/capture-mois.png) | ![Agenda](docs/captures/capture-jour.png) | ![Tasks](docs/captures/capture-taches.png) |
 
-| Téléphone | | | Thème sombre |
+| Mobile | | | Dark Theme |
 |---|---|---|---|
 | ![](docs/captures/capture-mobile-jour.png) | ![](docs/captures/capture-mobile-semaine.png) | ![](docs/captures/capture-mobile-mois.png) | ![](docs/captures/capture-sombre.png) |
 
 ---
 
-## Comment fonctionnent tous les systèmes
+## AI-Native CLI: Composable Like LEGO Bricks
 
-Agenda repose sur **cinq briques indépendantes** autour d'une seule source de vérité : un dossier de fichiers Markdown.
+Every query lets an AI agent (or script) pick **exact fields**, **exact format**, **exact scope**, and **exact time window** so you never waste context tokens:
+
+```sh
+# 1. Discover every field, filter, relative date, and format in ~300 tokens
+agenda schema
+
+# 2. Fetch ONLY two fields of one item (JSON)
+agenda show "report" --fields status,due --format json
+
+# 3. Pull EVERYTHING for next week (tasks + expanded recurring events + ICS subscriptions) as compact TSV
+agenda query --from next-week --expand --fields kind,start,due,title,location --format tsv
+
+# 4. Full details (including Markdown body & custom YAML) for next week's tasks, skipping empty fields
+agenda query --kind task --from next-week --fields all --omit-empty --format json
+
+# 5. Count overdue actionable tasks in 1 token
+agenda query --kind task --actionable --due-before yesterday --count
+
+# 6. Query arbitrary custom YAML metadata (CRM, courses, sprints, clients…)
+agenda query --where client=acme --where billable=true --fields id,title,estimate --format tsv
+
+# 7. Group tasks by folder or status
+agenda query --kind task --group-by folder --format json
+
+# 8. Compact situational brief with IDs ready for mutations
+agenda brief --days 7 --ids
+
+# 9. Natural language entry (works in English and French!)
+agenda add 'Design review Friday 2pm-3pm @"Room B" https://meet.example.com/abc #work remind 15m'
+agenda add "Submit Q4 report tomorrow !high ~45m" --folder work/q4
+
+# 10. Atomic batch with $0 ID chaining + dry-run validation + single undo step
+agenda batch --dry-run '[
+  {"op":"create","kind":"task","folder":"work/q4","fields":{"title":"Q4 Launch","due":"2026-12-15"}},
+  {"op":"create","kind":"task","folder":"work/q4","fields":{"title":"Publish blog post","parent":"$0","estimate":"1h"}}
+]'
+```
+
+- **Strict flag validation**: typos fail immediately with exit code 2 instead of silently ignoring flags.
+- **Typo- and accent-tolerant search**: `agenda search "reprot"` still finds `Submit Q4 report`.
+- **21-tool MCP server** (`agenda mcp` on stdio) for Claude Desktop, Claude Code, Cursor, OpenCode, Hermes, and any MCP client.
+- Full reference & workflow recipes: **[`docs/AI-AGENTS.md`](docs/AI-AGENTS.md)** and reusable skill **[`docs/agent-skill.md`](docs/agent-skill.md)**.
+
+---
+
+## Architecture
+
+Agenda is built around **five decoupled layers** sharing a single source of truth: a folder of Markdown files.
 
 ```
                 ┌──────────────────────────────────────────────┐
-                │   Dossier de fichiers Markdown + YAML        │
+                │   Markdown + YAML folder                     │
                 │   events/  tasks/  calendars/  .trash/       │
-                │   (synchronisé par Syncthing, Git, rsync…)   │
+                │   (synced via Syncthing, Git, rsync…)        │
                 └──────┬───────────────────────┬───────────────┘
                        │                       │
         ┌──────────────▼──────────────┐  ┌─────▼──────────────────────┐
-        │   agenda-core (Rust pur,    │  │  Éditeur de texte,         │
-        │   0 dépendance externe)     │  │  Obsidian, scripts, IA…    │
+        │   agenda-core (pure Rust,   │  │  Any text editor,          │
+        │   0 external dependencies)  │  │  Obsidian, scripts, AI…    │
         └──────┬───────────────┬──────┘  └────────────────────────────┘
                │               │
    ┌───────────▼─────────┐  ┌──▼──────────────────────────────────────┐
-   │  App Tauri 2        │  │  Binaire CLI statique « agenda »        │
-   │  • Linux / macOS    │  │  • CLI humaine et --json                │
-   │  • Android (APK)    │  │  • agenda serve (web UI + /agenda.ics)  │
-   │  • UI vanilla HTML/ │  │  • agenda mcp (21 outils pour agents)   │
-   │    CSS/JS partagée  │  │  • agenda remind (desktop, ntfy, exec)  │
+   │  Tauri 2 Native App │  │  Static CLI Binary `agenda` (~1.6 MB)   │
+   │  • Linux / macOS    │  │  • Composable AI-native CLI             │
+   │  • Android (APK)    │  │  • `agenda serve` (web UI + /agenda.ics)│
+   │  • Shared vanilla   │  │  • `agenda mcp` (21 stdio MCP tools)    │
+   │    HTML/CSS/JS UI   │  │  • `agenda remind` (desktop/ntfy/exec)  │
    └─────────────────────┘  └─────────────────────────────────────────┘
 ```
 
-### 1. Stockage Markdown + YAML (sûr et durable)
-Un fichier = un événement ou une tâche. Vous pouvez les lire, les sauvegarder ou les modifier avec n'importe quel éditeur (Obsidian, Vim, VS Code) ou script :
+### 1. Plain Markdown + YAML Storage (Safe & Future-Proof)
+
+One file = one event or task. Open, back up, or edit them with Obsidian, Vim, VS Code, or scripts:
 
 ```markdown
 ---
-title: Sport
+title: Gym
 start: 2026-09-29 18:30
 end: 2026-09-29 20:00
 repeat: FREQ=WEEKLY;BYDAY=TU
-location: Gymnase
-tags: [sport]
+location: City Gym
+tags: [fitness]
 alarm: [1h]
 ---
-Penser à la gourde.
+Bring water bottle.
 ```
 
-- **Préservation exacte** : les champs YAML inconnus et commentaires sont conservés à l'octet près.
-- **Écriture atomique** : passage par `.syncthing.<nom>.tmp` (ignoré par Syncthing) + `fsync` + renommage.
-- **Rien n'est effacé** : supprimer déplace dans `.trash/`, et chaque action s'annule (`Ctrl Z` / `agenda undo`) même après redémarrage.
-- **Fusion à trois voies** : si un autre appareil ou un agent IA modifie un fichier pendant que vous l'éditez, les modifications sur des champs différents sont fusionnées automatiquement ; en cas de désaccord sur le même champ, la version externe est préservée et un fichier de conflit est affiché dans l'application pour arbitrage champ par champ (idem pour les `*.sync-conflict-*` de Syncthing).
-- Spécification complète : [`docs/AGENDA.md`](docs/AGENDA.md).
+- **Byte-exact preservation**: unknown YAML keys and comments are preserved untouched.
+- **Atomic writes**: writes to `.syncthing.<name>.tmp` (ignored by Syncthing) + `fsync` + atomic rename.
+- **Soft delete + persistent undo**: deleting moves files into `.trash/`, and every write can be undone (`Ctrl+Z` / `agenda undo`) even across restarts.
+- **Three-way field-level merge**: concurrent edits to different fields merge cleanly; same-field collisions keep the external version and surface a conflict file in the UI for field-by-field resolution (alongside Syncthing `*.sync-conflict-*` files).
+- Full spec: [`docs/AGENDA.md`](docs/AGENDA.md) (automatically copied into every initialized folder).
 
-### 2. Synchronisation libre (aucun cloud imposé)
-Agenda ne contient aucun serveur propriétaire ni compte utilisateur. Vous synchronisez le dossier comme vous le souhaitez :
-- **Syncthing** (recommandé : pair-à-pair chiffré entre PC, Mac, Android et VPS, sans tiers).
-- **Git**, **Nextcloud**, **rsync**, **iCloud Drive** ou un simple dossier local.
+### 2. Bring Your Own Sync
 
-### 3. Moteur Rust zéro dépendance (`crates/agenda-core`)
-- **Dates, fuseaux & RRULE** : lecture directe de `/usr/share/zoneinfo` (TZif v1/v2), `tzdata` Android, règles POSIX et table de secours ; répétitions RFC 5545 complètes avec exceptions.
-- **Langage naturel français** : « Visio vendredi 14h-15h https://meet.example.org/abc #projet », « Sport tous les mardis 18h30 pendant 1h30 », « Rapport demain !haute », « Club le premier mardi du mois 20h »…
-- **Briques élémentaires composables** : aucun système rigide imposé — combinez librement sous-dossiers récursifs (`folder`, `folders`, `refile` avec mise à jour automatique des liens), URLs natives (NLP, recherche, iCalendar RFC 5545), hiérarchies (`parent`, `links`), tous types d'échéances (`due`, `scheduled`, `defer`, `estimate`), requêtes composables (`query` y compris `where` sur n'importe quel champ YAML libre) et lots atomiques (`batch` avec chaînage `$0`/`$1` et `undo` unique).
-- **Index temporel & mémoire compacte** : buckets par mois, interning `Arc<str>`, parseur YAML rapide lecture-seule (`FastDoc`), verrou `RwLock` pour lectures concurrentes, surveillance temps réel (`inotify` + filet de scrutation).
-- **API unique** : `Api::call(méthode, JSON) -> JSON` (36 méthodes), partagée entre Tauri, CLI, HTTP et MCP.
+No proprietary cloud, no user accounts. Sync the folder however you want:
+- **Syncthing** (recommended: encrypted P2P between Linux, macOS, Android, and VPS).
+- **Git**, **Nextcloud**, **rsync**, **iCloud Drive**, or local-only.
 
-### 4. Applications Bureau, Android & Serveur/VPS
-- **Bureau (Linux / macOS)** : enveloppe Tauri 2 utilisant la WebView du système (~5 Mo, pas de Chromium embarqué). Détection automatique des pilotes NVIDIA sous Linux (`WEBKIT_DISABLE_DMABUF_RENDERER=1`).
-- **Android (`agenda.apk`)** : sélection de dossier système (SAF) + accès stockage partagé pour lire Syncthing, barres système assorties au thème clair/sombre, bouton Retour natif, notifications programmées dans le système (fonctionnent application fermée).
-- **Interface web & flux iCalendar (`agenda serve`)** : sert exactement la même interface HTML/CSS/JS embarquée dans le binaire statique (HTTP/1.1 Keep-Alive, ETag/304, protection CSRF/DNS rebinding, jeton `--token`), plus un flux `/agenda.ics` pour s'abonner depuis un autre agenda.
-- **Rappels (`agenda remind`)** : notifications natives bureau (`notify-send`, `osascript`), push téléphone via [ntfy](https://ntfy.sh), ou commande personnalisée `--exec` avec passage strict par variables d'environnement (sans injection shell).
+### 3. Zero-Dependency Rust Core (`crates/agenda-core`)
 
-### 5. Agents IA (MCP, CLI `--json` ou fichiers directs)
-Agenda expose **21 outils MCP** (`agenda mcp` sur stdio) prêts pour Claude Code, Claude Desktop, OpenCode, Cursor, Hermes ou tout client MCP :
-- `agenda_brief` renvoie toute la situation en ~500 tokens (aujourd'hui, 7 jours, tâches en retard/à venir/planifiées, conflits).
-- `agenda_query`, `agenda_folders`, `agenda_refile`, `agenda_batch` pour composer n'importe quel workflow (GTD, projets/sous-tâches, cours par dossier, champs YAML personnalisés) en un minimum d'appels atomiques.
-- `agenda_list`, `agenda_free`, `agenda_search`, `agenda_calendars`, `agenda_tasks`, `agenda_get`, `agenda_add`, `agenda_add_event`, `agenda_add_task`, `agenda_update`, `agenda_move`, `agenda_complete_task`, `agenda_delete`, `agenda_conflicts`, `agenda_undo`, `agenda_redo`.
-- Configuration prête à copier-coller pour chaque agent : [`docs/AGENTS-IA.md`](docs/AGENTS-IA.md) (et skill dédié [`docs/hermes-skill.md`](docs/hermes-skill.md)).
+- **Dates, timezones & RRULE**: reads `/usr/share/zoneinfo` (TZif v1/v2), Android `tzdata`, POSIX TZ strings, and built-in fallback; full RFC 5545 recurrences with `except` overrides.
+- **Bilingual Natural Language Parser (EN + FR)**: `"Team sync every Tuesday 6:30pm for 1h30 #work"`, `"Dentist next Friday 2pm-3pm @Clinic remind 15m"`, `"Submit report tomorrow !high ~45m"`, plus full French support.
+- **Composable Primitives**: nested subfolders (`folder`, `folders`, `refile` with automatic reference updates), native URLs (NLP, search, iCalendar `URL:`), hierarchies (`parent`, `links`), full scheduling semantics (`due`, `scheduled`, `defer`, `estimate`), custom YAML queries (`where`), and atomic `batch` with `$0`/`$1` ID chaining.
+- **Compact In-Memory Index**: monthly time buckets, `Arc<str>` interning, zero-alloc read-only YAML parser (`FastDoc`), concurrent `RwLock` reads, real-time `inotify` watcher with polling fallback.
+- **Unified API**: `Api::call(method, JSON) -> JSON` (36 methods) shared across Tauri, CLI, HTTP, and MCP.
+
+### 4. Desktop, Android, Web & Reminders
+
+- **Desktop (Linux / macOS)**: Tauri 2 shell using the system WebView (~5 MB, no bundled Chromium). Automatically handles NVIDIA Linux rendering (`WEBKIT_DISABLE_DMABUF_RENDERER=1`).
+- **Android (`agenda.apk`)**: SAF folder picker + shared storage access for Syncthing folders, theme-matched system bars, native Back navigation, and OS-scheduled alarms that fire even when the app is closed.
+- **Self-hosted Web UI & iCalendar Feed (`agenda serve`)**: serves the exact same UI embedded inside the static binary (HTTP/1.1 Keep-Alive, ETag/304, CSRF/DNS-rebinding protection, `--token` auth) plus a live `/agenda.ics` feed.
+- **Reminders (`agenda remind`)**: desktop notifications (`notify-send`, `osascript`), mobile push via [ntfy](https://ntfy.sh), or custom `--exec` hook receiving data strictly via environment variables (no shell injection).
 
 ---
 
-## En ligne de commande
+## Performance
 
-```sh
-agenda add "Visio vendredi 14h-15h https://meet.example.org/abc #projet" --folder projets/app
-agenda today                  # ou week, list --from 2026-10-01 --to 2026-10-31
-agenda folders                # arborescence des dossiers events/ et tasks/
-agenda query --folder projets --actionable --where coef=3
-agenda mv rapport --folder archives/2026
-agenda tasks --no-deferred
-agenda done rapport           # un mot du titre suffit s'il est unique
-agenda free --min 60 --day-start 17:00
-agenda brief                  # résumé court pour un humain ou un agent
-agenda --json search "réunion"
-agenda sub add feries webcal://exemple.org/feries.ics
-agenda serve                  # interface web sur http://127.0.0.1:8421
-agenda remind --ntfy https://ntfy.sh/agenda-CHANGEZ-MOI
-agenda undo
-```
+Measured via `cargo run --release -p agenda-core --example bench` and `memtest` on **6,000 files** (5,000 events including 100 recurring, 1,000 tasks):
 
----
-
-## Forker et adapter à vos besoins
-
-Ce projet est sous **licence MIT** : vous pouvez librement **le forker**, le modifier, le traduire dans une autre langue, changer son thème ou distribuer votre propre version.
-
-- **Zéro lock-in, zéro étape de build complexe** : `ui/` est en HTML/CSS/JS pur sans bundler, et `agenda-core` n'a aucune dépendance Cargo.
-- **CI prête à l'emploi sur votre fork** : le workflow [`.github/workflows/ci.yml`](.github/workflows/ci.yml) compile et teste automatiquement sur votre fork GitHub les binaires **Linux (`.deb`, `.AppImage`, Arch `PKGBUILD`), macOS (`.dmg` universel), Android (`agenda.apk`) et CLI statiques**. Il suffit de pousser un tag `v*` (ou un commit contenant `[release]`) pour publier votre propre Release.
-- Guide complet (identifiant Android, signature APK, traduction NLP, architecture) : **[`CONTRIBUTING.md`](CONTRIBUTING.md)**.
-
----
-
-## Performances
-
-Mesurées par `cargo run --release -p agenda-core --example bench` et `memtest` sur **6 000 fichiers** (5 000 événements dont 100 répétés, 1 000 tâches) :
-
-| Mesure | Résultat |
+| Benchmark | Result |
 |---|---|
-| Ouverture du dossier (6 000 fichiers) | ~28–37 ms |
-| Calcul d'un mois (1 088 occurrences, appel API complet avec JSON) | ~0,74 ms |
-| Recherche insensible aux accents | ~1,9 ms |
-| `brief` | ~0,47 ms |
-| Langage naturel | ~17 µs |
-| Rappels sur 7 jours | ~0,51 ms |
-| Mémoire vive sur 6 000 fichiers (`memtest`) | ~2,3 Mo de tas vivant (~6,1 Mo RSS) |
-| CLI statique (musl, interface web et polices incluses) | ~1,6 Mo |
-| Application de bureau (Linux) | ~5,2 Mo (WebView système) |
+| Open folder (6,000 files) | ~28–37 ms |
+| Full month view (1,088 occurrences, end-to-end API + JSON) | ~0.74 ms |
+| Accent- & typo-tolerant search | ~1.9 ms |
+| `brief` | ~0.47 ms |
+| Natural language parsing | ~17 µs |
+| 7-day alarm scan | ~0.51 ms |
+| Memory footprint on 6,000 files (`memtest`) | ~2.3 MB live heap (~6.1 MB RSS) |
+| Static CLI binary (musl, including web UI & fonts) | ~1.6 MB |
+| Desktop app (Linux, system WebView) | ~5.2 MB |
 
 ---
 
-## Architecture du dépôt
+## Repository Structure
 
 ```
-crates/agenda-core   Cœur Rust standard, zéro dépendance : store/ (io, index temporel,
-                     journal undo, fusion 3 voies), api/ (queries, mutations, RwLock),
-                     dates, fuseaux (TZif, tzdata Android, POSIX), RRULE, iCalendar,
-                     NLP français, recherche, surveillance inotify.
-crates/agenda-cli    Binaire « agenda » : CLI, serve (HTTP Keep-Alive/ETag), mcp (stdio), remind.
-ui/                  HTML/CSS/JS sans framework ; même interface pour l'app et « agenda serve ».
-app/src-tauri        Enveloppe Tauri 2 (Linux, macOS, Android) + script android-patch.sh.
-e2e/                 11 parcours Playwright (bureau + téléphone) contre « agenda serve ».
-packaging/           PKGBUILD (sources et -bin), systemd, LaunchAgent, VPS, Release.
+crates/agenda-core   Zero-dependency Rust core: store/ (atomic IO, time index,
+                     persistent undo journal, 3-way merge), api/ (queries, mutations,
+                     RwLock), dates, timezones, RRULE, iCalendar, EN+FR NLP, search, watcher.
+crates/agenda-cli    `agenda` binary: AI-native CLI, serve (HTTP/ICS), mcp (stdio), remind.
+ui/                  Framework-free HTML/CSS/JS; shared by Tauri apps and `agenda serve`.
+app/src-tauri        Tauri 2 wrapper (Linux, macOS, Android) + android-patch.sh.
+e2e/                 Playwright E2E tests (desktop + mobile) against `agenda serve`.
+packaging/           Arch PKGBUILD, systemd, LaunchAgent, VPS services, release scripts.
+install.sh           Autonomous POSIX installer (SHA-256 verified, --json mode for agents).
+llms.txt             Machine- & agent-readable autonomous install & usage playbook.
 ```
 
-## Construire depuis les sources
+## Build from Source
 
 ```sh
-cargo test --workspace && cargo build --release -p agenda-cli   # Cœur + CLI
-cd app && npm ci && npx tauri build                             # App de bureau
+cargo test --workspace && cargo build --release -p agenda-cli   # Core + CLI
+cd app && npm ci && npx tauri build                             # Desktop app
 cd e2e && npm ci && npx playwright install chromium && npx playwright test
 ```
 
-## Licence
+## Forking & License
 
-[MIT](LICENSE-MIT). Police embarquée : Roboto, SIL Open Font License 1.1 ([`ui/fonts/LICENCES.txt`](ui/fonts/LICENCES.txt)).
+Published under the **[MIT License](LICENSE-MIT)**. You are encouraged to fork, customize, rebrand, or self-host your own builds — the included [GitHub Actions CI](.github/workflows/ci.yml) automatically builds Linux (`.deb`, `.AppImage`, Arch `PKGBUILD`), macOS (`.dmg`), Android (`agenda.apk`), and static CLI releases on any fork. See [`CONTRIBUTING.md`](CONTRIBUTING.md).
+
+Bundled font: Roboto, SIL Open Font License 1.1 ([`ui/fonts/LICENCES.txt`](ui/fonts/LICENCES.txt)).

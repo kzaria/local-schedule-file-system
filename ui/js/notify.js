@@ -77,16 +77,16 @@ async function fire(app, a) {
 export async function testNotification(app) {
   const n = notif();
   if (n) {
-    if (!(await allowed(n))) return app.error('Notifications refusées dans les réglages du système');
+    if (!(await allowed(n))) return app.error('Notifications are disabled in system settings');
     if (app.host.android) {
-      await n.sendNotification({ id: 1, title: 'Agenda', body: 'Rappel de test (dans 5 secondes)', schedule: n.Schedule.at(new Date(Date.now() + 5000), false, true) });
-      return app.toast('Notification programmée dans 5 secondes : vous pouvez fermer l’application');
+      await n.sendNotification({ id: 1, title: 'Agenda', body: 'Test reminder (in 5 seconds)', schedule: n.Schedule.at(new Date(Date.now() + 5000), false, true) });
+      return app.toast('Notification scheduled in 5 seconds: you can close the app');
     }
-    n.sendNotification({ title: 'Agenda', body: 'Les notifications fonctionnent.' });
+    n.sendNotification({ title: 'Agenda', body: 'Notifications are working.' });
     return;
   }
-  if (!('Notification' in window)) return app.error('Ce navigateur ne gère pas les notifications');
+  if (!('Notification' in window)) return app.error('This browser does not support notifications');
   const p = Notification.permission === 'granted' ? 'granted' : await Notification.requestPermission();
-  if (p !== 'granted') return app.error('Notifications refusées par le navigateur');
-  new Notification('Agenda', { body: 'Les notifications fonctionnent.', icon: 'icon.png' });
+  if (p !== 'granted') return app.error('Notifications blocked by the browser');
+  new Notification('Agenda', { body: 'Notifications are working.', icon: 'icon.png' });
 }

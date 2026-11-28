@@ -55,7 +55,7 @@ enum Sink {
 }
 
 fn fire(sink: &Sink, a: &Json, quiet: bool) {
-    let title = a.get("title").str_or("Rappel").to_string();
+    let title = a.get("title").str_or("Reminder").to_string();
     let body = a.get("body").str_or("").to_string();
     let env = [
         ("AGENDA_TITLE", title.clone()),
@@ -115,23 +115,23 @@ fn fire(sink: &Sink, a: &Json, quiet: bool) {
             let status = child.wait();
             if !quiet {
                 eprintln!(
-                    "[{}] rappel : {title} — {body}{}",
+                    "[{}] reminder: {title} — {body}{}",
                     a.get("at").str_or(""),
-                    if status.map(|s| s.success()).unwrap_or(false) { "" } else { " (échec de l'envoi)" }
+                    if status.map(|s| s.success()).unwrap_or(false) { "" } else { " (delivery failed)" }
                 );
             }
         }
-        Err(e) => eprintln!("agenda remind : impossible de lancer la notification : {e}"),
+        Err(e) => eprintln!("agenda remind: failed to send notification: {e}"),
     }
 }
 
 pub fn run(ctx: &Ctx, exec: Option<&str>, ntfy: Option<&str>, once: bool, quiet: bool) -> Result<(), String> {
     let sink = match (exec, ntfy) {
-        (Some(_), Some(_)) => return Err("--exec et --ntfy sont exclusifs".into()),
+        (Some(_), Some(_)) => return Err("--exec and --ntfy are mutually exclusive".into()),
         (Some(c), None) => Sink::Exec(c.to_string()),
         (None, Some(u)) => {
             if !(u.starts_with("https://") || u.starts_with("http://")) {
-                return Err("--ntfy attend une URL http(s)://…".into());
+                return Err("--ntfy expects an http(s):// URL".into());
             }
             Sink::Ntfy(u.to_string())
         }
@@ -139,7 +139,7 @@ pub fn run(ctx: &Ctx, exec: Option<&str>, ntfy: Option<&str>, once: bool, quiet:
     };
     let sf = state_file(&ctx.dir);
     if !quiet {
-        eprintln!("agenda remind : dossier {} (état : {})", ctx.dir.display(), sf.display());
+        eprintln!("agenda remind: folder {} (state: {})", ctx.dir.display(), sf.display());
     }
     let mut last = read_state(&sf).unwrap_or_else(now_utc).max(now_utc() - CATCH_UP);
     let mut version = 0i64;

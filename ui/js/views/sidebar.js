@@ -22,8 +22,8 @@ export function renderMini(app, el, onPick = null) {
     cells += `<button class="${cls}" data-day="${n}" aria-label="${n}">${ymd(n).d}</button>`;
   }
   el.innerHTML = `<div class="mini-head"><b>${MONTHS[m - 1]} ${y}</b><span>
-    <button class="btn ghost icon" data-mini="-1" aria-label="Mois précédent"><svg><use href="#i-left"/></svg></button>
-    <button class="btn ghost icon" data-mini="1" aria-label="Mois suivant"><svg><use href="#i-right"/></svg></button></span></div>
+    <button class="btn ghost icon" data-mini="-1" aria-label="Previous month"><svg><use href="#i-left"/></svg></button>
+    <button class="btn ghost icon" data-mini="1" aria-label="Next month"><svg><use href="#i-right"/></svg></button></span></div>
     <div class="mini-grid">${cells}</div>`;
   el.onclick = (e) => {
     const nav = e.target.closest('[data-mini]');
@@ -57,8 +57,8 @@ export function renderCalendars(app, el) {
   const hidden = new Set(app.prefs.hiddenCals || []);
   el.innerHTML = S.calendars
     .map((c) => `<div class="cal-item ${hidden.has(c.name) || c.hidden ? 'off' : ''}" data-cal="${esc(c.name)}" style="--c:${esc(c.color)}" role="checkbox" aria-checked="${!(hidden.has(c.name) || c.hidden)}" tabindex="0">
-      <i class="swatch"></i><span>${esc(c.title)}</span>${c.readonly ? '<small title="Abonnement">↻</small>' : ''}</div>`)
-    .join('') || '<div class="note" style="padding:0 10px">Aucun calendrier</div>';
+      <i class="swatch"></i><span>${esc(c.title)}</span>${c.readonly ? '<small title="Subscription">↻</small>' : ''}</div>`)
+    .join('') || '<div class="note" style="padding:0 10px">No calendars</div>';
   el.onclick = (e) => {
     const it = e.target.closest('[data-cal]');
     if (!it) return;

@@ -5,14 +5,14 @@ use crate::Ctx;
 use agenda_core::json::Json;
 use std::io::{BufRead, Write};
 
-const INSTRUCTIONS: &str = "Agenda et tâches de l'utilisateur, stockés en fichiers Markdown + YAML (briques élémentaires composables). \
-Commencez par agenda_brief (situation), agenda_calendars (calendriers) et agenda_folders (arborescence des dossiers). \
-Les dates s'écrivent AAAA-MM-JJ ou AAAA-MM-JJ HH:MM (heure locale). \
-agenda_add accepte une phrase en français avec URL, @lieu, #tags, +calendrier, !priorité (« Visio vendredi 14h https://meet.example.org/abc #projet »). \
-Chaque élément peut combiner librement : sous-dossier (folder), URL (url), hiérarchie (parent), liens (links), échéances (due, scheduled, defer, estimate) et champs YAML libres (interrogeables via agenda_query + where). \
-Les identifiants sont des chemins (events/2026-10/dentiste.md, tasks/cours/maths/dm.md). \
-Utilisez agenda_refile pour déplacer/renommer un fichier (met à jour parent/links automatiquement), et agenda_batch pour exécuter plusieurs créations/liens atomiquement (chaînage $0, $1… + 1 seul agenda_undo). \
-Rien n'est effacé : les suppressions vont dans .trash/ et agenda_undo annule la dernière opération.";
+const INSTRUCTIONS: &str = "Local-first Markdown+YAML calendar & task manager (composable building blocks). \
+Start with agenda_brief (situation), agenda_calendars, and agenda_folders. \
+Dates: YYYY-MM-DD, YYYY-MM-DD HH:MM, or relative (today, tomorrow, yesterday, this-week, next-week, this-month, +7d, 2026-12). \
+Use `fields` (e.g. [\"title\",\"due\"] or [\"all\"]) and `omit_empty: true` on read calls to minimize tokens. \
+agenda_add accepts English or French natural language with URL, @location, #tags, +calendar, !priority, ~estimate. \
+IDs are relative paths (events/2026-10/dentist.md, tasks/projects/app/spec.md). \
+Use agenda_refile to move/rename while updating parent/links refs, and agenda_batch for atomic multi-step writes ($0/$1 chaining, single undo). \
+Deletes go to .trash/ and agenda_undo reverses the last action.";
 
 fn prop(t: &str, d: &str) -> Json {
     Json::obj().set("type", t).set("description", d)
@@ -34,317 +34,294 @@ fn schema(props: Vec<(&'static str, Json)>, required: &[&str]) -> Json {
 }
 
 fn tools() -> Vec<(&'static str, &'static str, Json)> {
-    let date = "AAAA-MM-JJ ou AAAA-MM-JJ HH:MM";
+    let date = "YYYY-MM-DD or YYYY-MM-DD HH:MM";
     vec![
         (
             "agenda_brief",
-            "Résumé de la situation (~450 tokens) : aujourd'hui, jours à venir, tâches en retard/à échéance, conflits.",
+            "Compact summary (~450 tokens): today, upcoming days, overdue/due tasks, conflicts.",
             schema(
                 vec![
-                    ("days", prop("integer", "horizon en jours (défaut 7)")),
-                    ("ids", prop("boolean", "inclure les identifiants [id] sur chaque ligne")),
+                    ("days", prop("integer", "horizon in days (default 7)")),
+                    ("ids", prop("boolean", "append [id] on each line")),
                 ],
                 &[],
             ),
         ),
         (
             "agenda_list",
-            "Événements (occurrences, répétitions développées) et tâches sur une période (dates relatives acceptées : today, next-week, +7d…).",
+            "Expanded event occurrences and tasks in a time window (relative dates supported: today, next-week, +7d…).",
             schema(
                 vec![
-                    ("from", prop("string", "AAAA-MM-JJ, today, this-week, next-week, this-month, +7d…")),
-                    ("to", prop("string", &format!("{date} ou période/date relative (date seule : incluse)"))),
-                    ("days", prop("integer", "si « to » absent (défaut 7)")),
-                    ("calendars", arr("filtrer par calendriers")),
-                    ("include_subscriptions", prop("boolean", "inclure les abonnements (défaut true)")),
-                    ("fields", arr("projection : ne renvoyer que ces champs (ou [\"all\"])")),
-                    ("omit_empty", prop("boolean", "omettre les champs vides/null")),
+                    ("from", prop("string", "YYYY-MM-DD, today, this-week, next-week, this-month, +7d…")),
+                    ("to", prop("string", "end date/period (inclusive if date)")),
+                    ("days", prop("integer", "days from start when `to` omitted (default 7)")),
+                    ("calendars", arr("filter by calendar names")),
+                    ("include_subscriptions", prop("boolean", "include iCal subscriptions (default true)")),
+                    ("fields", arr("return only these fields (or [\"all\"])")),
+                    ("omit_empty", prop("boolean", "omit null/empty fields")),
                 ],
                 &[],
             ),
         ),
         (
             "agenda_search",
-            "Recherche plein texte insensible aux accents (avec tolérance 1 faute sur mots ≥ 4 lettres).",
+            "Accent-insensitive full-text search with 1-typo tolerance on words ≥ 4 chars.",
             schema(
                 vec![
-                    ("query", prop("string", "mots à chercher")),
-                    ("limit", prop("integer", "nombre maximal de résultats (défaut 50)")),
-                    ("offset", prop("integer", "décalage de pagination")),
-                    ("fuzzy", prop("boolean", "tolérance 1 faute (défaut true)")),
-                    ("fields", arr("projection : ne renvoyer que ces champs")),
-                    ("omit_empty", prop("boolean", "omettre les champs vides/null")),
+                    ("query", prop("string", "search terms")),
+                    ("limit", prop("integer", "max results (default 50)")),
+                    ("offset", prop("integer", "pagination offset")),
+                    ("fuzzy", prop("boolean", "1-typo tolerance (default true)")),
+                    ("fields", arr("return only these fields")),
+                    ("omit_empty", prop("boolean", "omit null/empty fields")),
                 ],
                 &["query"],
             ),
         ),
         (
             "agenda_free",
-            "Créneaux libres entre deux dates, dans une plage horaire quotidienne.",
+            "Find free time slots between two dates within daily working hours.",
             schema(
                 vec![
                     ("from", prop("string", date)),
                     ("to", prop("string", date)),
-                    ("min_minutes", prop("integer", "durée minimale (défaut 30)")),
-                    ("day_start", prop("string", "HH:MM (défaut 08:00)")),
-                    ("day_end", prop("string", "HH:MM (défaut 20:00)")),
+                    ("min_minutes", prop("integer", "minimum slot length (default 30)")),
+                    ("day_start", prop("string", "HH:MM (default 08:00)")),
+                    ("day_end", prop("string", "HH:MM (default 20:00)")),
                 ],
                 &[],
             ),
         ),
         (
             "agenda_calendars",
-            "Liste les calendriers disponibles (nom, titre, couleur, rappels par défaut, abonnements en lecture seule).",
+            "List calendars (name, title, color, default alarms, read-only subscriptions).",
             schema(vec![], &[]),
         ),
         (
             "agenda_folders",
-            "Arborescence des dossiers sous events/ et tasks/ avec le nombre d'éléments et de tâches ouvertes.",
+            "Folder tree under events/ and tasks/ with item and open-task counts.",
             schema(vec![], &[]),
         ),
         (
             "agenda_query",
-            "Requête composable unifiée (événements + abonnements + tâches) : période, occurrences développées, dossier, calendrier, tags, statut, priorité, parent, URL, échéances, recherche, champs YAML libres (where), comptage, regroupement et projection (fields).",
+            "Unified composable query across events, subscriptions, and tasks: time window, expanded recurrences, folder, calendars, tags, status, priority, parent, URL, due/scheduled/defer, search, custom YAML `where`, count, group_by, and field projection.",
             schema(
                 vec![
-                    ("kind", prop("string", "all (défaut), event ou task")),
-                    ("from", prop("string", "début de période (AAAA-MM-JJ, today, this-week, next-week, this-month, +7d…)")),
-                    ("to", prop("string", "fin de période (incluse si date/période)")),
-                    ("days", prop("integer", "horizon en jours depuis from")),
-                    ("expand", prop("boolean", "développer les répétitions (défaut true si from/to/days)")),
-                    ("include_subscriptions", prop("boolean", "inclure les abonnements (défaut true)")),
-                    ("folder", prop("string", "préfixe de dossier, ex. « cours/maths » ou « tasks/projets »")),
-                    ("calendars", arr("filtrer par calendriers")),
-                    ("tags", arr("mots-clés tous requis (insensible aux accents)")),
-                    ("status", arr("statuts acceptés, ex. [\"todo\", \"doing\"]")),
-                    ("priority", arr("priorités acceptées : high, medium, low")),
-                    ("parent", prop("string", "identifiant parent exact, ou « none » pour les éléments racines")),
-                    ("has_url", prop("boolean", "true : avec URL, false : sans URL")),
-                    ("has_due", prop("boolean", "true : avec échéance due, false : sans")),
-                    ("due_before", prop("string", "échéance <= date (absolue ou relative : yesterday, next-week…)")),
-                    ("due_after", prop("string", "échéance >= date")),
-                    ("scheduled_before", prop("string", "planifié <= date")),
-                    ("scheduled_after", prop("string", "planifié >= date")),
-                    ("actionable", prop("boolean", "true : tâches ouvertes non différées (defer <= aujourd'hui)")),
-                    ("include_deferred", prop("boolean", "inclure les tâches différées (défaut true, false si actionable)")),
-                    ("q", prop("string", "recherche plein texte optionnelle")),
-                    ("fuzzy", prop("boolean", "tolérance 1 faute sur q (défaut false)")),
-                    (
-                        "where",
-                        Json::obj()
-                            .set("type", "object")
-                            .set("description", "filtre exact sur n'importe quel champ YAML libre (null = champ absent)"),
-                    ),
-                    ("sort", prop("string", "due, scheduled, start, priority, title ou id")),
-                    ("offset", prop("integer", "décalage de pagination")),
-                    ("limit", prop("integer", "nombre maximal de résultats (défaut 100)")),
-                    ("count_only", prop("boolean", "renvoyer uniquement {count}")),
-                    ("group_by", prop("string", "regrouper par : status, folder, calendar, priority, kind ou date")),
-                    ("fields", arr("ne renvoyer que ces champs (ex. [\"title\",\"due\"], [\"all\"] ou champs YAML libres)")),
-                    ("omit_empty", prop("boolean", "omettre les champs vides/null (recommandé pour économiser des tokens)")),
+                    ("kind", prop("string", "all (default), event, or task")),
+                    ("from", prop("string", "window start (YYYY-MM-DD, today, this-week, next-week, this-month, +7d…)")),
+                    ("to", prop("string", "window end (inclusive if date/period)")),
+                    ("days", prop("integer", "horizon in days from `from`")),
+                    ("expand", prop("boolean", "expand recurrences (default true when from/to/days set)")),
+                    ("include_subscriptions", prop("boolean", "include iCal subscriptions (default true)")),
+                    ("folder", prop("string", "folder prefix, e.g. projects/app")),
+                    ("calendars", arr("filter by calendar names")),
+                    ("tags", arr("all required tags (accent-insensitive)")),
+                    ("status", arr("accepted statuses, e.g. [\"todo\",\"doing\"]")),
+                    ("priority", arr("high, medium, low")),
+                    ("parent", prop("string", "exact parent ID or \"none\" for root items")),
+                    ("has_url", prop("boolean", "true: with URL, false: without")),
+                    ("has_due", prop("boolean", "true: with due date, false: without")),
+                    ("due_before", prop("string", "due <= date (absolute or relative: yesterday, next-week…)")),
+                    ("due_after", prop("string", "due >= date")),
+                    ("scheduled_before", prop("string", "scheduled <= date")),
+                    ("scheduled_after", prop("string", "scheduled >= date")),
+                    ("actionable", prop("boolean", "true: open non-deferred tasks")),
+                    ("include_deferred", prop("boolean", "include deferred tasks (default true, false if actionable)")),
+                    ("q", prop("string", "optional full-text search")),
+                    ("fuzzy", prop("boolean", "1-typo tolerance on q (default false)")),
+                    ("where", Json::obj().set("type", "object").set("description", "exact match on any custom YAML key (null = absent)")),
+                    ("sort", prop("string", "due, scheduled, start, priority, title, or id")),
+                    ("offset", prop("integer", "pagination offset")),
+                    ("limit", prop("integer", "max results (default 100)")),
+                    ("count_only", prop("boolean", "return only {count}")),
+                    ("group_by", prop("string", "status, folder, calendar, priority, kind, or date")),
+                    ("fields", arr("project only these fields (e.g. [\"title\",\"due\"], [\"all\"], or custom YAML keys)")),
+                    ("omit_empty", prop("boolean", "omit null/empty fields")),
                 ],
                 &[],
             ),
         ),
         (
             "agenda_add",
-            "Ajoute un événement ou une tâche décrit en français naturel (comprend URL, @lieu, #tags, +calendrier, !priorité). Renvoie l'identifiant et un résumé à vérifier.",
+            "Create an event or task from natural language (EN or FR: URL, @location, #tags, +calendar, !priority, ~estimate).",
             schema(
                 vec![
-                    (
-                        "text",
-                        prop(
-                            "string",
-                            "ex. « Visio vendredi 14h https://meet.example.org/abc #projet », « Rapport demain !haute »",
-                        ),
-                    ),
-                    ("folder", prop("string", "sous-dossier cible optionnel (ex. « cours/maths »)")),
+                    ("text", prop("string", "e.g. \"Standup Friday 2pm https://meet.example.org/a #work\", \"Report tomorrow !high ~45m\"")),
+                    ("folder", prop("string", "optional target subfolder (e.g. projects/app)")),
                 ],
                 &["text"],
             ),
         ),
         (
             "agenda_add_event",
-            "Ajoute un événement avec des champs explicites (URL, dossier, parent, liens, champs YAML libres).",
+            "Create an event with explicit fields (folder, url, parent, links, custom YAML `extra`).",
             schema(
                 vec![
-                    ("title", prop("string", "titre")),
-                    ("start", prop("string", &format!("{date} ; date seule = journée entière"))),
-                    ("end", prop("string", "fin ; journée entière : dernier jour inclus")),
-                    ("folder", prop("string", "sous-dossier sous events/ (défaut AAAA-MM)")),
-                    ("location", prop("string", "lieu")),
-                    ("url", prop("string", "URL principale (visio, lien web, fichier…)")),
-                    ("parent", prop("string", "identifiant d'un élément parent (projet, événement…)")),
-                    ("links", arr("liens vers d'autres éléments, fichiers ou URLs")),
-                    ("calendar", prop("string", "nom du calendrier (voir agenda_calendars)")),
-                    ("tags", arr("mots-clés")),
-                    ("repeat", prop("string", "RRULE, ex. FREQ=WEEKLY;BYDAY=TU")),
-                    ("alarm", arr("rappels avant le début, ex. [\"15m\", \"1d\"]")),
-                    ("notes", prop("string", "notes Markdown")),
-                    (
-                        "extra",
-                        Json::obj().set("type", "object").set("description", "champs YAML libres supplémentaires"),
-                    ),
+                    ("title", prop("string", "title")),
+                    ("start", prop("string", &format!("{date}; date only = all-day"))),
+                    ("end", prop("string", "end; all-day = inclusive last day")),
+                    ("folder", prop("string", "subfolder under events/ (default YYYY-MM)")),
+                    ("location", prop("string", "location")),
+                    ("url", prop("string", "primary URL")),
+                    ("parent", prop("string", "parent item ID")),
+                    ("links", arr("linked item IDs, local paths, or URLs")),
+                    ("calendar", prop("string", "calendar name")),
+                    ("tags", arr("tags")),
+                    ("repeat", prop("string", "RRULE, e.g. FREQ=WEEKLY;BYDAY=TU")),
+                    ("alarm", arr("reminders before start, e.g. [\"15m\",\"1d\"]")),
+                    ("notes", prop("string", "Markdown notes")),
+                    ("extra", Json::obj().set("type", "object").set("description", "custom YAML fields")),
                 ],
                 &["title", "start"],
             ),
         ),
         (
             "agenda_add_task",
-            "Ajoute une tâche avec des champs explicites (échéance, planification, report, durée estimée, URL, dossier, parent, liens).",
+            "Create a task with explicit fields (due, scheduled, defer, estimate, folder, url, parent, links, `extra`).",
             schema(
                 vec![
-                    ("title", prop("string", "titre")),
-                    ("due", prop("string", &format!("échéance ferme ({date})"))),
-                    ("scheduled", prop("string", &format!("date/heure prévue pour y travailler ({date})"))),
-                    ("defer", prop("string", &format!("ne pas montrer avant ({date})"))),
-                    ("estimate", prop("string", "durée estimée, ex. 30m, 1h30")),
-                    ("folder", prop("string", "sous-dossier sous tasks/ (ex. « cours/maths »)")),
-                    ("status", prop("string", "todo (défaut), doing, waiting, done, cancelled")),
-                    ("priority", prop("string", "high, medium ou low")),
-                    ("url", prop("string", "URL principale (sujet, doc, ticket…)")),
-                    ("parent", prop("string", "identifiant d'un élément parent (projet, jalon, cours…)")),
-                    ("links", arr("liens vers d'autres éléments, fichiers ou URLs")),
-                    ("calendar", prop("string", "nom du calendrier")),
-                    ("tags", arr("mots-clés")),
-                    ("repeat", prop("string", "RRULE : terminer la tâche la reporte")),
-                    ("alarm", arr("rappels avant l'échéance, ex. [\"1h\"]")),
-                    ("notes", prop("string", "notes Markdown")),
-                    (
-                        "extra",
-                        Json::obj().set("type", "object").set("description", "champs YAML libres supplémentaires"),
-                    ),
+                    ("title", prop("string", "title")),
+                    ("due", prop("string", &format!("hard deadline ({date})"))),
+                    ("scheduled", prop("string", &format!("planned work date ({date})"))),
+                    ("defer", prop("string", &format!("hide until ({date})"))),
+                    ("estimate", prop("string", "estimated effort, e.g. 30m, 1h30")),
+                    ("folder", prop("string", "subfolder under tasks/ (e.g. projects/app)")),
+                    ("status", prop("string", "todo (default), doing, waiting, done, cancelled")),
+                    ("priority", prop("string", "high, medium, or low")),
+                    ("url", prop("string", "primary URL")),
+                    ("parent", prop("string", "parent item ID")),
+                    ("links", arr("linked item IDs, paths, or URLs")),
+                    ("calendar", prop("string", "calendar name")),
+                    ("tags", arr("tags")),
+                    ("repeat", prop("string", "RRULE: completing advances due date")),
+                    ("alarm", arr("reminders before due, e.g. [\"1h\"]")),
+                    ("notes", prop("string", "Markdown notes")),
+                    ("extra", Json::obj().set("type", "object").set("description", "custom YAML fields")),
                 ],
                 &["title"],
             ),
         ),
         (
             "agenda_get",
-            "Élément complet ou projeté (fields: [\"status\",\"due\"] ou [\"all\"]).",
+            "Get one item, optionally projected to specific fields (e.g. [\"status\",\"due\"] or [\"all\"]).",
             schema(
                 vec![
-                    ("id", prop("string", "identifiant (chemin)")),
-                    ("fields", arr("ne renvoyer que ces champs (défaut : tous hors duplication raw)")),
-                    ("omit_empty", prop("boolean", "omettre les champs vides/null")),
+                    ("id", prop("string", "item ID (relative path)")),
+                    ("fields", arr("return only these fields (default: all parsed fields without duplicating raw)")),
+                    ("omit_empty", prop("boolean", "omit null/empty fields")),
                 ],
                 &["id"],
             ),
         ),
         (
             "agenda_update",
-            "Modifie des champs d'un élément. Fusion avec les modifications concurrentes : en cas de désaccord, la version déjà sur disque est gardée et un conflit est signalé.",
+            "Partially update an item with 3-way merge (`null` deletes a field; `body` updates Markdown notes).",
             schema(
                 vec![
-                    ("id", prop("string", "identifiant")),
-                    (
-                        "fields",
-                        Json::obj()
-                            .set("type", "object")
-                            .set("description", "champs à changer (null supprime), « body » pour les notes"),
-                    ),
-                    ("rev", prop("string", "révision lue (facultatif)")),
+                    ("id", prop("string", "item ID")),
+                    ("fields", Json::obj().set("type", "object").set("description", "fields to update (null deletes)")),
+                    ("rev", prop("string", "expected revision (optional)")),
+                    ("dry_run", prop("boolean", "validate without writing")),
                 ],
                 &["id", "fields"],
             ),
         ),
         (
             "agenda_move",
-            "Déplace ou redimensionne un événement. Pour une série répétée, scope=\"one\" détache uniquement l'occurrence indiquée ; scope=\"all\" décale toute la série.",
+            "Reschedule or resize an event (scope=\"one\" detaches one occurrence; scope=\"all\" shifts the series).",
             schema(
                 vec![
-                    ("id", prop("string", "identifiant de l'événement")),
-                    ("start", prop("string", &format!("nouveau début ({date})"))),
-                    ("end", prop("string", "nouvelle fin (facultatif : conserve la durée)")),
-                    ("occurrence", prop("string", "clé d'occurrence (champ « occurrence » de agenda_list)")),
-                    ("scope", prop("string", "one (défaut) ou all")),
+                    ("id", prop("string", "event ID")),
+                    ("start", prop("string", &format!("new start ({date})"))),
+                    ("end", prop("string", "new end (optional: preserves duration)")),
+                    ("occurrence", prop("string", "occurrence key from agenda_list")),
+                    ("scope", prop("string", "one (default) or all")),
                 ],
                 &["id", "start"],
             ),
         ),
         (
             "agenda_complete_task",
-            "Termine une tâche (ou la rouvre avec done=false). Une tâche répétée passe à l'échéance suivante.",
+            "Complete or reopen a task (done=false). Repeating tasks advance to the next due date.",
             schema(
                 vec![
-                    ("id", prop("string", "identifiant")),
-                    ("done", prop("boolean", "défaut true")),
+                    ("id", prop("string", "task ID")),
+                    ("done", prop("boolean", "default true")),
                 ],
                 &["id"],
             ),
         ),
         (
             "agenda_delete",
-            "Met un élément à la corbeille (.trash/), ou supprime une seule occurrence d'une série.",
+            "Move an item to .trash/, or delete one occurrence of a repeating event.",
             schema(
                 vec![
-                    ("id", prop("string", "identifiant")),
-                    (
-                        "occurrence",
-                        prop("string", "occurrence à supprimer (champ « occurrence » de agenda_list)"),
-                    ),
+                    ("id", prop("string", "item ID")),
+                    ("occurrence", prop("string", "occurrence key to skip")),
+                    ("dry_run", prop("boolean", "validate without writing")),
                 ],
                 &["id"],
             ),
         ),
         (
             "agenda_refile",
-            "Déplace et/ou renomme un fichier dans un autre sous-dossier (préserve tout le contenu, met à jour les références parent/links, annulable en 1 agenda_undo).",
+            "Move/rename a file to another subfolder and automatically rewrite parent/links references (single undo).",
             schema(
                 vec![
-                    ("id", prop("string", "identifiant actuel du fichier")),
-                    ("folder", prop("string", "sous-dossier cible (ex. « projets/app », ou \"\" pour la racine)")),
-                    ("name", prop("string", "nouveau nom de fichier (sans .md)")),
-                    ("update_refs", prop("boolean", "mettre à jour parent/links qui pointent vers ce fichier (défaut true)")),
+                    ("id", prop("string", "current item ID")),
+                    ("folder", prop("string", "target subfolder (or \"\" for root)")),
+                    ("name", prop("string", "new filename stem (without .md)")),
+                    ("update_refs", prop("boolean", "update parent/links pointing here (default true)")),
+                    ("dry_run", prop("boolean", "preview target path without writing")),
                 ],
                 &["id"],
             ),
         ),
         (
             "agenda_batch",
-            "Exécute plusieurs opérations d'écriture atomiquement (un seul agenda_undo, rollback complet en cas d'erreur). Utilisez \"$0\", \"$1\"… pour référencer l'id créé par une étape précédente.",
+            "Execute multiple write ops atomically (single undo, full rollback on error, \"$0\"/\"$1\" ID chaining).",
             schema(
                 vec![
-                    (
-                        "ops",
-                        Json::obj()
-                            .set("type", "array")
-                            .set("items", Json::obj().set("type", "object"))
-                            .set("description", "liste d'opérations {op: create|add|update|move|delete|task_done|refile|calendar_save, ...}"),
-                    ),
-                    ("label", prop("string", "libellé pour l'historique undo")),
+                    ("ops", Json::obj().set("type", "array").set("items", Json::obj().set("type", "object")).set("description", "list of {op: create|add|update|move|delete|task_done|refile|calendar_save, ...}")),
+                    ("label", prop("string", "undo history label")),
+                    ("dry_run", prop("boolean", "validate all steps without writing")),
                 ],
                 &["ops"],
             ),
         ),
         (
             "agenda_tasks",
-            "Liste des tâches ouvertes (ou filtrées par statut, dossier, calendrier, tag, parent).",
+            "List open tasks (filterable by status, folder, calendar, tag, parent; supports pagination & fields).",
             schema(
                 vec![
-                    ("status", prop("string", "filtrer par statut : todo, doing, waiting, done, cancelled")),
-                    ("folder", prop("string", "filtrer par sous-dossier")),
-                    ("calendar", prop("string", "filtrer par calendrier")),
-                    ("tag", prop("string", "filtrer par tag")),
-                    ("parent", prop("string", "filtrer par parent (ou « none »)")),
-                    ("include_done", prop("boolean", "inclure les tâches terminées")),
-                    ("include_deferred", prop("boolean", "inclure les tâches différées (défaut true)")),
+                    ("status", prop("string", "todo, doing, waiting, done, cancelled")),
+                    ("folder", prop("string", "filter by subfolder")),
+                    ("calendar", prop("string", "filter by calendar")),
+                    ("tag", prop("string", "filter by tag")),
+                    ("parent", prop("string", "filter by parent ID or \"none\"")),
+                    ("include_done", prop("boolean", "include completed tasks")),
+                    ("include_deferred", prop("boolean", "include deferred tasks (default true)")),
+                    ("limit", prop("integer", "max results")),
+                    ("offset", prop("integer", "pagination offset")),
+                    ("fields", arr("return only these fields")),
+                    ("omit_empty", prop("boolean", "omit null/empty fields")),
                 ],
                 &[],
             ),
         ),
         (
             "agenda_conflicts",
-            "Liste les conflits de synchronisation (Syncthing ou fusion concurrente) avec les différences champ par champ.",
+            "List Syncthing or concurrent-edit conflicts with field-by-field diffs.",
             schema(vec![], &[]),
         ),
         (
             "agenda_undo",
-            "Annule la dernière opération effectuée sur l'agenda (si le fichier n'a pas été modifié ailleurs entre-temps).",
+            "Undo the last write operation.",
             schema(vec![], &[]),
         ),
         (
             "agenda_redo",
-            "Rétablit la dernière opération annulée.",
+            "Redo the last undone operation.",
             schema(vec![], &[]),
         ),
     ]

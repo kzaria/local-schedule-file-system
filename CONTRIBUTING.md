@@ -1,74 +1,75 @@
-# Forker, personnaliser et contribuer
+# Forking, Customizing & Contributing
 
-Agenda est publié sous **licence MIT** : vous êtes libre de le forker, le modifier,
-le traduire ou publier votre propre version sans restriction.
+Agenda is published under the **[MIT License](LICENSE-MIT)**: you are free to fork it, customize it, translate it, or distribute your own builds without restriction.
 
 ---
 
-## 1. Forker et publier vos propres binaires (Linux, macOS, Android, CLI)
+## 1. Fork and Publish Your Own Releases (Linux, macOS, Android, CLI)
 
-Le dépôt inclut une CI GitHub Actions complète ([`.github/workflows/ci.yml`](.github/workflows/ci.yml))
-qui fonctionne telle quelle sur n'importe quel fork :
+The repository ships with a complete GitHub Actions CI pipeline ([`.github/workflows/ci.yml`](.github/workflows/ci.yml)) that works out of the box on any fork:
 
-1. Cliquez sur **Fork** sur GitHub.
-2. Activez GitHub Actions sur votre fork (onglet **Actions**).
-3. *(Recommandé si vous compilez votre propre APK Android)* :
-   - Changez `"identifier": "dev.localfirst.agenda"` dans [`app/src-tauri/tauri.conf.json`](app/src-tauri/tauri.conf.json) si vous voulez installer votre fork côte à côte avec l'app d'origine.
-   - Générez un keystore stable et ajoutez 3 secrets GitHub dans *Settings → Secrets and variables → Actions* :
-     - `ANDROID_KEYSTORE_B64` (keystore `.jks` encodé en base64)
+1. Click **Fork** on GitHub.
+2. Enable GitHub Actions on your fork (**Actions** tab).
+3. *(Recommended if you distribute your own Android APK)*:
+   - Change `"identifier": "dev.localfirst.agenda"` in [`app/src-tauri/tauri.conf.json`](app/src-tauri/tauri.conf.json) if you want your fork installed side-by-side with the upstream app.
+   - Generate a persistent signing keystore and add 3 repository secrets under *Settings → Secrets and variables → Actions*:
+     - `ANDROID_KEYSTORE_B64` (base64-encoded `.jks` keystore)
      - `ANDROID_KEYSTORE_PASSWORD`
      - `ANDROID_KEY_ALIAS`
-   - Sans ces secrets, la CI signe quand même l'APK avec une clé temporaire (fonctionnel, mais demande de désinstaller l'app avant mise à jour).
-4. Pour déclencher une Release complète sur votre fork :
-   - alignez la version dans `Cargo.toml`, `Cargo.lock`, `app/src-tauri/Cargo.toml`, `app/src-tauri/Cargo.lock`, `app/src-tauri/tauri.conf.json`, `packaging/arch/PKGBUILD` et `packaging/arch-bin/PKGBUILD` ;
-   - poussez un tag `vX.Y.Z` (ou un commit dont le message contient `[release]`), ou lancez le workflow **CI** manuellement sur ce tag.
+   - Without these secrets, CI still signs the APK with an ephemeral key (works fine, but requires uninstalling before upgrading).
+4. To publish a full Release on your fork:
+   - Align the version in `Cargo.toml`, `Cargo.lock`, `app/src-tauri/Cargo.toml`, `app/src-tauri/Cargo.lock`, `app/src-tauri/tauri.conf.json`, `packaging/arch/PKGBUILD`, and `packaging/arch-bin/PKGBUILD`.
+   - Push a `vX.Y.Z` tag (or a commit containing `[release]`), or trigger the **CI** workflow manually on that tag.
 
 ---
 
-## 2. Où modifier quoi ?
+## 2. Where to Edit What
 
-| Vous voulez… | Fichiers concernés |
+| Goal | Relevant Files |
 |---|---|
-| Changer les couleurs, polices, thèmes clair/sombre | [`ui/app.css`](ui/app.css), [`ui/js/theme.js`](ui/js/theme.js) |
-| Modifier une vue (Jour, Semaine, Mois, Tâches) | [`ui/js/views/`](ui/js/views/) |
-| Traduire ou enrichir la saisie en langage naturel | [`crates/agenda-core/src/nlp.rs`](crates/agenda-core/src/nlp.rs) |
-| Ajouter un champ ou modifier le format Markdown | [`crates/agenda-core/src/model.rs`](crates/agenda-core/src/model.rs), [`docs/AGENDA.md`](docs/AGENDA.md) |
-| Ajouter une méthode d'API ou un outil MCP | [`crates/agenda-core/src/api/`](crates/agenda-core/src/api/), [`crates/agenda-cli/src/mcp.rs`](crates/agenda-cli/src/mcp.rs) |
-| Adapter l'intégration Android (permissions, pont JS) | [`app/android-patch.sh`](app/android-patch.sh) |
+| Colors, typography, light/dark themes | [`ui/app.css`](ui/app.css), [`ui/js/theme.js`](ui/js/theme.js) |
+| Calendar & task views (Agenda, Week, Month, Tasks) | [`ui/js/views/`](ui/js/views/) |
+| Natural language parsing (EN + FR or add a language) | [`crates/agenda-core/src/nlp.rs`](crates/agenda-core/src/nlp.rs) |
+| Add a field or evolve the Markdown schema | [`crates/agenda-core/src/model.rs`](crates/agenda-core/src/model.rs), [`docs/AGENDA.md`](docs/AGENDA.md) |
+| Add an API method, CLI flag, or MCP tool | [`crates/agenda-core/src/api/`](crates/agenda-core/src/api/), [`crates/agenda-cli/src/`](crates/agenda-cli/src/) |
+| Android integration (permissions, JS bridge) | [`app/android-patch.sh`](app/android-patch.sh) |
+| Autonomous installer & agent playbook | [`install.sh`](install.sh), [`llms.txt`](llms.txt) |
 
 ---
 
-## 3. Développement local et vérifications
+## 3. Local Development & Verification
 
-### Prérequis
-- Rust stable (`rustup`), `clippy`, `rustfmt`
-- Node.js 22+ (pour Tauri et Playwright E2E)
-- Sous Linux pour l'app de bureau : `libwebkit2gtk-4.1-dev`, `libgtk-3-dev`, `librsvg2-dev`, `libayatana-appindicator3-dev`
+### Prerequisites
+- Stable Rust (`rustup`) with `clippy` and `rustfmt`
+- Node.js 22+ (for Tauri and Playwright E2E)
+- On Linux (for desktop builds): `libwebkit2gtk-4.1-dev`, `libgtk-3-dev`, `librsvg2-dev`, `libayatana-appindicator3-dev`
 
-### Commandes de vérification
+### Verification Commands
 
 ```sh
-# 1. Zéro dépendance dans le cœur et la CLI
+# 1. Zero external dependencies in core & CLI (enforced in CI)
 cargo tree -p agenda-core --edges normal,build --prefix none
 cargo tree -p agenda-cli --edges normal,build --prefix none
 
-# 2. Formatage, lint et tests unitaires
+# 2. Formatting, lints, and unit tests
 cargo fmt --all --check
 cargo clippy --workspace --all-targets -- -D warnings
 cargo test --workspace
 
-# 3. Benchmarks (6 000 fichiers) et mémoire
+# 3. Benchmarks (6,000 files) & memory footprint
 GARDER=1 cargo run --release -p agenda-core --example bench
 cargo run --release -p agenda-core --example memtest /tmp/agenda-bench-<pid>
 
-# 4. Tests E2E de l'interface
+# 4. Playwright UI E2E tests
 cargo build --release -p agenda-cli
 cd e2e && npm ci && npx playwright install chromium && npx playwright test
 ```
 
-## 4. Règles du projet pour les Pull Requests
+---
 
-- **`agenda-core` et `agenda-cli` restent sans aucune dépendance externe** (vérifié automatiquement en CI). Les dépendances externes sont confinées à `app/src-tauri`.
-- **Aucune perte de données** : les champs YAML inconnus restent préservés à l'octet près, les écritures sont atomiques, les suppressions passent par `.trash/`.
-- **Rétrocompatibilité du format `AGENDA.md`** : un dossier créé par une ancienne version doit toujours s'ouvrir sans migration destructive.
-- **Améliorations de performance** : mesurez avant/après sur `bench` et `memtest` sur la même machine.
+## 4. Pull Request Guidelines
+
+- **Zero external dependencies in `agenda-core` and `agenda-cli`** (enforced automatically by CI). External crates stay confined to `app/src-tauri`.
+- **Zero data loss**: unknown YAML fields stay preserved byte-for-byte, writes are atomic, and deletions go through `.trash/`.
+- **Backward compatibility of `AGENDA.md`**: folders created by earlier versions must always open cleanly without destructive migrations.
+- **Performance changes**: measure before/after with `bench` and `memtest` on the same machine.

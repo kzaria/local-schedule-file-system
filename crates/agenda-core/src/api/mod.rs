@@ -19,45 +19,45 @@ use std::path::{Path, PathBuf};
 use std::sync::{Arc, RwLock, RwLockReadGuard, RwLockWriteGuard};
 use std::time::{Duration, Instant};
 
-/// Liste des méthodes, avec une description courte (servie par `help`).
+/// List of API methods with short descriptions (served by `help`).
 pub const METHODS: &[(&str, &str)] = &[
-    ("version", "version du cœur"),
-    ("open", "{path, create?, watch?, journal?} ouvre (ou crée) un dossier agenda ; journal : fichier d'annulation persistant"),
-    ("info", "état : dossier, nombre d'éléments, conflits, fichiers invalides, annulation"),
-    ("set_timezone", "{tz} fuseau IANA de l'appareil (ex. Europe/Paris)"),
-    ("list", "{from?, to?, calendars?, include_hidden?, tasks?} occurrences d'événements (et tâches à échéance) sur une période"),
-    ("get", "{id} un élément complet (champs, corps, révision)"),
-    ("parse", "{text} analyse une phrase en français sans rien écrire (aperçu)"),
-    ("add", "{text, kind?, folder?, fields?} crée depuis une phrase en français ; fields complète ou remplace"),
-    ("create", "{kind: event|task|calendar, folder?, fields} crée un élément"),
-    ("update", "{id, fields, rev?} modifie des champs (null supprime) avec fusion à trois voies"),
-    ("refile", "{id, folder?, name?, update_refs?} déplace/renomme un fichier dans un sous-dossier et met à jour les liens"),
-    ("batch", "{ops, label?} exécute un lot d'écritures atomiquement (1 undo, $0/$1… pour chaîner les IDs)"),
-    ("move", "{id, start, end?, occurrence?, scope?: one|all} déplace/redimensionne un événement"),
-    ("delete", "{id, occurrence?} met à la corbeille (ou supprime une seule occurrence)"),
-    ("task_done", "{id, done?} termine ou rouvre une tâche (les tâches répétées avancent)"),
-    ("undo", "annule la dernière opération"),
-    ("redo", "rétablit l'opération annulée"),
-    ("search", "{q, limit?} recherche insensible aux accents"),
-    ("query", "{kind?, folder?, calendars?, tags?, status?, priority?, parent?, has_url?, has_due?, due_before?, due_after?, scheduled_before?, scheduled_after?, actionable?, include_deferred?, q?, where?, sort?, limit?} requête composable"),
-    ("folders", "arborescence des dossiers (events/, tasks/) et nombre d'éléments"),
-    ("tasks", "{status?, folder?, calendar?, tag?, parent?, include_done?, include_deferred?} liste des tâches"),
-    ("calendars", "liste des calendriers"),
-    ("calendar_save", "{name, fields} crée ou modifie un calendrier"),
-    ("free", "{from?, to?, min?, day_start?, day_end?} créneaux libres"),
-    ("brief", "{days?} résumé court de la situation (pour les agents)"),
-    ("alarms", "{from?, to?} rappels à déclencher dans l'intervalle"),
-    ("conflicts", "conflits à résoudre (Syncthing ou fusion)"),
-    ("conflict_resolve", "{path, keep: original|conflict|{champ: original|conflict}}"),
-    ("ics_export", "{calendars?, include_subscriptions?} flux iCalendar"),
-    ("ics_import", "{text, calendar?} importe un fichier iCalendar"),
-    ("sub_targets", "abonnements à télécharger {name, url}"),
-    ("sub_store", "{name, text} enregistre le contenu téléchargé d'un abonnement"),
-    ("trash", "éléments dans la corbeille"),
-    ("trash_restore", "{name} restaure un élément de la corbeille"),
-    ("changes", "{since, wait?} attend (ms) un changement ; renvoie la nouvelle version"),
-    ("schema", "schéma compact des champs, dates relatives, filtres et formats (pour agents IA)"),
-    ("help", "cette liste"),
+    ("version", "core version"),
+    ("open", "{path, create?, watch?, journal?} open (or create) an agenda folder; journal: persistent undo file"),
+    ("info", "status: folder, item counts, conflicts, invalid files, undo/redo"),
+    ("set_timezone", "{tz} device IANA timezone (e.g. America/New_York, Europe/Paris)"),
+    ("list", "{from?, to?, calendars?, include_hidden?, tasks?, fields?, omit_empty?} event occurrences (and tasks) in a date range"),
+    ("get", "{id, fields?, omit_empty?} full item (fields, body, extra, rev)"),
+    ("parse", "{text} parse natural language (English/French) without writing (preview)"),
+    ("add", "{text, kind?, folder?, fields?} create from natural language; fields override or extend"),
+    ("create", "{kind: event|task|calendar, folder?, fields, dry_run?} create an item"),
+    ("update", "{id, fields, rev?, dry_run?} update fields (null removes) with three-way merge"),
+    ("refile", "{id, folder?, name?, update_refs?, dry_run?} move/rename a file and update parent/links references"),
+    ("batch", "{ops, label?, dry_run?} run multiple writes atomically (1 undo, $0/$1… ID chaining)"),
+    ("move", "{id, start, end?, occurrence?, scope?: one|all} move/resize an event"),
+    ("delete", "{id, occurrence?, dry_run?} move to .trash/ (or delete a single occurrence)"),
+    ("task_done", "{id, done?, dry_run?} complete or reopen a task (recurring tasks advance)"),
+    ("undo", "undo last operation"),
+    ("redo", "redo undone operation"),
+    ("search", "{q, limit?, fields?, omit_empty?} accent- and typo-tolerant full-text search"),
+    ("query", "{kind?, from?, to?, expand?, include_subscriptions?, folder?, calendars?, tags?, status?, priority?, parent?, has_url?, has_due?, due_before?, due_after?, scheduled_before?, scheduled_after?, actionable?, include_deferred?, q?, where?, sort?, limit?, fields?, omit_empty?, count_only?, group_by?} composable query"),
+    ("folders", "folder tree (events/, tasks/) with item counts"),
+    ("tasks", "{status?, folder?, calendar?, tag?, parent?, include_done?, include_deferred?, fields?, omit_empty?} list tasks"),
+    ("calendars", "list calendars"),
+    ("calendar_save", "{name, fields} create or update a calendar"),
+    ("free", "{from?, to?, min?, day_start?, day_end?} free time slots"),
+    ("brief", "{days?, ids?} compact overview (for humans and AI agents)"),
+    ("alarms", "{from?, to?} reminders due in the interval"),
+    ("conflicts", "sync or merge conflicts to resolve"),
+    ("conflict_resolve", "{path, keep: original|conflict|{field: original|conflict}}"),
+    ("ics_export", "{calendars?, include_subscriptions?} iCalendar feed"),
+    ("ics_import", "{text, calendar?} import an iCalendar file"),
+    ("sub_targets", "subscriptions to fetch {name, url}"),
+    ("sub_store", "{name, text} store downloaded subscription content"),
+    ("trash", "items in .trash/"),
+    ("trash_restore", "{name} restore an item from .trash/"),
+    ("changes", "{since, wait?} long-poll (ms) for external changes; returns new version"),
+    ("schema", "compact schema of fields, relative dates, filters, and formats (for AI agents)"),
+    ("help", "this list"),
 ];
 
 struct Inner {
@@ -174,7 +174,7 @@ impl Api {
                         Ok(s) => s,
                         Err(e) => err(&e),
                     },
-                    None => err("aucun dossier agenda ouvert (méthode open)"),
+                    None => err("no agenda folder open (call open first)"),
                 };
             }
             drop(g);
@@ -185,7 +185,7 @@ impl Api {
                     Ok(s) => s,
                     Err(e) => err(&e),
                 },
-                None => err("aucun dossier agenda ouvert (méthode open)"),
+                None => err("no agenda folder open (call open first)"),
             };
         }
         match self.call_json(method, &p) {
@@ -207,7 +207,7 @@ impl Api {
             "changes" => return self.changes(p),
             "set_timezone" => {
                 let name = s(p, "tz")?;
-                let tz = Tz::load(name).ok_or_else(|| format!("fuseau inconnu : {name}"))?;
+                let tz = Tz::load(name).ok_or_else(|| format!("unknown timezone: {name}"))?;
                 let mut g = self.write();
                 g.tz_override = Some(tz.clone());
                 if let Some(st) = g.store.as_mut() {
@@ -221,18 +221,18 @@ impl Api {
             let g = self.read();
             let dirty = g.watcher.as_ref().map(|w| w.is_dirty()).unwrap_or(false);
             if !dirty {
-                let st = g.store.as_ref().ok_or("aucun dossier agenda ouvert (méthode open)")?;
+                let st = g.store.as_ref().ok_or("no agenda folder open (call open first)")?;
                 return dispatch_read(st, method, p);
             }
             drop(g);
             let mut g = self.write();
             Self::sync_watcher(&mut g);
-            let st = g.store.as_ref().ok_or("aucun dossier agenda ouvert (méthode open)")?;
+            let st = g.store.as_ref().ok_or("no agenda folder open (call open first)")?;
             return dispatch_read(st, method, p);
         }
         let mut g = self.write();
         Self::sync_watcher(&mut g);
-        let st = g.store.as_mut().ok_or("aucun dossier agenda ouvert (méthode open)")?;
+        let st = g.store.as_mut().ok_or("no agenda folder open (call open first)")?;
         let res = dispatch_write(st, method, p);
         if let Some(w) = &g.watcher {
             w.poke();
@@ -281,7 +281,7 @@ impl Api {
                     Self::sync_watcher(&mut g);
                 }
                 let g = self.read();
-                let st = g.store.as_ref().ok_or("aucun dossier agenda ouvert")?;
+                let st = g.store.as_ref().ok_or("no agenda folder open")?;
                 if st.version > since || Instant::now() >= deadline {
                     let ids = st.changes_since(since);
                     return Ok(Json::obj()
@@ -320,7 +320,7 @@ fn dispatch_read(st: &Store, method: &str, p: &Json) -> R {
         "ics_export" => queries::ics_export(st, p),
         "sub_targets" => queries::sub_targets(st),
         "trash" => queries::trash_list(st),
-        _ => Err(format!("méthode inconnue : {method} (voir « help »)")),
+        _ => Err(format!("unknown method: {method} (see \"help\")")),
     }
 }
 
@@ -351,7 +351,7 @@ fn dispatch_write(st: &mut Store, method: &str, p: &Json) -> R {
         "ics_import" => mutations::ics_import(st, p),
         "sub_store" => mutations::sub_store(st, p),
         "trash_restore" => mutations::trash_restore(st, p),
-        _ => Err(format!("méthode inconnue : {method} (voir « help »)")),
+        _ => Err(format!("unknown method: {method} (see \"help\")")),
     }
 }
 
@@ -377,7 +377,7 @@ mod tests {
     fn protocole() {
         let a = Api::new();
         assert_eq!(a.call("version", ""), format!("{{\"ok\":true,\"result\":\"{}\"}}", crate::VERSION));
-        assert!(a.call("list", "{}").contains("aucun dossier"));
+        assert!(a.call("list", "{}").contains("no agenda folder"));
         assert!(a.call("x", "{").contains("\"ok\":false"));
         assert!(a.call("inconnue", "{}").contains("\"ok\":false"));
     }
@@ -692,15 +692,15 @@ mod tests {
 
         a.call_json(
             "calendar_save",
-            &Json::obj().set("name", "pronote").set("fields", Json::obj().set("url", "https://example.org/p.ics")),
+            &Json::obj().set("name", "classes").set("fields", Json::obj().set("url", "https://example.org/p.ics")),
         )
         .unwrap();
         let ics = format!(
-            "BEGIN:VCALENDAR\r\nBEGIN:VEVENT\r\nUID:p1\r\nSUMMARY:Cours Philo\r\nDTSTART:{}T080000\r\nDTEND:{}T100000\r\nEND:VEVENT\r\nEND:VCALENDAR\r\n",
+            "BEGIN:VCALENDAR\r\nBEGIN:VEVENT\r\nUID:p1\r\nSUMMARY:Philosophy Class\r\nDTSTART:{}T080000\r\nDTEND:{}T100000\r\nEND:VEVENT\r\nEND:VCALENDAR\r\n",
             next_mon.compact(),
             next_mon.compact()
         );
-        a.call_json("sub_store", &Json::obj().set("name", "pronote").set("text", ics)).unwrap();
+        a.call_json("sub_store", &Json::obj().set("name", "classes").set("text", ics)).unwrap();
 
         // 1. Projection exacte à 2 champs (+ champ YAML libre direct)
         let p2 = a
@@ -720,7 +720,7 @@ mod tests {
         assert_eq!(pall.get("extra").get("coef").as_str(), Some("3"));
         assert!(!pall.has("scheduled"));
 
-        // 3. query unifié sur "next-week" : événements répétés + abonnement Pronote + tâches
+        // 3. query unifié sur "next-week" : événements répétés + abonnement + tâches
         let q_all = a
             .call_json(
                 "query",
@@ -729,11 +729,12 @@ mod tests {
             .unwrap();
         let titles: Vec<&str> = q_all.as_arr().iter().filter_map(|x| x.get("title").as_str()).collect();
         assert!(titles.contains(&"DM Maths Suites"), "{titles:?}");
-        assert!(titles.contains(&"Cours Philo"), "{titles:?}");
+        assert!(titles.contains(&"Philosophy Class"), "{titles:?}");
         assert!(titles.iter().filter(|&&x| x == "Sport").count() == 7, "{titles:?}");
 
         // 4. query sans abonnements
-        let q_nosub = a.call_json("query", &Json::obj().set("q", "Philo").set("include_subscriptions", false)).unwrap();
+        let q_nosub =
+            a.call_json("query", &Json::obj().set("q", "Philosophy").set("include_subscriptions", false)).unwrap();
         assert!(q_nosub.as_arr().is_empty());
 
         // 5. count_only & group_by

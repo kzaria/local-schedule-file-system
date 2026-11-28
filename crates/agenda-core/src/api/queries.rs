@@ -1,7 +1,7 @@
 //! Requêtes en lecture seule de l'API (avec sérialisation JSON directe sur le chemin critique `list`).
 
 use crate::date::{
-    format_duration, human_date, now_utc, parse_period, parse_relative_date, Date, DateTime, When, DAY, WEEKDAYS_FR,
+    format_duration, human_date, now_utc, parse_period, parse_relative_date, Date, DateTime, When, DAY, WEEKDAYS_EN,
 };
 use crate::json::{write_str, Json, Key};
 use crate::model::{default_color, Calendar, Event, Task};
@@ -61,10 +61,10 @@ pub(crate) fn parse_dt_rel(v: &str, today: Date) -> Result<DateTime, String> {
 
 pub(crate) fn date_label(d: Date, today: Date) -> String {
     match d.days() - today.days() {
-        0 => "aujourd'hui".into(),
-        1 => "demain".into(),
-        -1 => "hier".into(),
-        _ => format!("{} {}", &WEEKDAYS_FR[d.weekday() as usize][..3], d.d),
+        0 => "today".into(),
+        1 => "tomorrow".into(),
+        -1 => "yesterday".into(),
+        _ => format!("{} {}", &WEEKDAYS_EN[d.weekday() as usize][..3], d.d),
     }
 }
 
@@ -1153,9 +1153,9 @@ pub(crate) fn brief(st: &Store, p: &Json) -> R {
     let fmt_occ = |o: &Occ| -> String {
         let t = if o.all_day {
             if o.end.date.days() - o.start.date.days() > 1 {
-                format!("jusqu'au {}", date_label(o.end.date.add_days(-1), today))
+                format!("until {}", date_label(o.end.date.add_days(-1), today))
             } else {
-                "journée".into()
+                "all-day".into()
             }
         } else {
             format!("{}–{}", o.start.hm(), o.end.hm())
@@ -1165,7 +1165,7 @@ pub(crate) fn brief(st: &Store, p: &Json) -> R {
             s.push_str(&format!(" @{l}"));
         }
         if o.ev.status() == "cancelled" {
-            s.push_str(" (annulé)");
+            s.push_str(" (cancelled)");
         }
         if show_ids {
             s.push_str(&format!(" [{}]", o.ev.id));
@@ -1174,33 +1174,33 @@ pub(crate) fn brief(st: &Store, p: &Json) -> R {
     };
     let todays: Vec<&Occ> = occ.iter().filter(|o| o.start.date <= today && o.end > today.midnight()).collect();
     if todays.is_empty() {
-        lines.push("Aujourd'hui : rien de prévu.".into());
+        lines.push("Today: nothing scheduled.".into());
     } else {
-        lines.push("Aujourd'hui :".into());
+        lines.push("Today:".into());
         let now_u = now_utc();
         for o in &todays {
             let mut l = fmt_occ(o);
             if !o.all_day && o.end_utc <= now_u {
                 l.push_str(" ✓");
             } else if !o.all_day && o.start_utc <= now_u {
-                l.push_str(" (en cours)");
+                l.push_str(" (now)");
             }
             lines.push(l);
         }
     }
     let later: Vec<&Occ> = occ.iter().filter(|o| o.start.date > today).collect();
     if !later.is_empty() {
-        lines.push(format!("{} prochains jours ({} événements) :", days - 1, later.len()));
+        lines.push(format!("Next {} days ({} events):", days - 1, later.len()));
         let mut cur = None;
         for o in later.iter().take(14) {
             if cur != Some(o.start.date) {
                 cur = Some(o.start.date);
-                lines.push(format!("{} :", date_label(o.start.date, today)));
+                lines.push(format!("{}:", date_label(o.start.date, today)));
             }
             lines.push(fmt_occ(o));
         }
         if later.len() > 14 {
-            lines.push(format!("… et {} autres", later.len() - 14));
+            lines.push(format!("… and {} more", later.len() - 14));
         }
     }
     let deferred_count = st.tasks().filter(|t| t.is_open() && t.is_deferred(today)).count();
@@ -1215,15 +1215,15 @@ pub(crate) fn brief(st: &Store, p: &Json) -> R {
             s.push_str(&format!(" ~{}", format_duration(est)));
         }
         match t.priority {
-            Some("high") => s.push_str(" !haute"),
-            Some("low") => s.push_str(" !basse"),
+            Some("high") => s.push_str(" !high"),
+            Some("low") => s.push_str(" !low"),
             _ => {}
         }
         if t.status == "doing" {
-            s.push_str(" [en cours]");
+            s.push_str(" [in progress]");
         }
         if t.status == "waiting" {
-            s.push_str(" [en attente]");
+            s.push_str(" [waiting]");
         }
         if show_ids {
             s.push_str(&format!(" [{}]", t.id));
@@ -1248,43 +1248,43 @@ pub(crate) fn brief(st: &Store, p: &Json) -> R {
         })
         .collect();
     if !overdue.is_empty() {
-        lines.push(format!("Tâches en retard ({}) :", overdue.len()));
+        lines.push(format!("Overdue ({}):", overdue.len()));
         lines.extend(overdue.iter().take(8).map(|t| fmt_task(t)));
     }
     if !soon.is_empty() {
-        lines.push(format!("Tâches à échéance ({}) :", soon.len()));
+        lines.push(format!("Due soon ({}):", soon.len()));
         lines.extend(soon.iter().take(10).map(|t| fmt_task(t)));
     }
     if !scheduled_today.is_empty() {
-        lines.push(format!("Planifiées aujourd'hui ({}) :", scheduled_today.len()));
+        lines.push(format!("Scheduled today ({}):", scheduled_today.len()));
         lines.extend(scheduled_today.iter().take(8).map(|t| fmt_task(t)));
     }
     if !doing.is_empty() {
-        lines.push("En cours :".into());
+        lines.push("In progress:".into());
         lines.extend(doing.iter().take(5).map(|t| fmt_task(t)));
     }
     let undated = open.iter().filter(|t| t.due.is_none()).count();
     if undated > 0 {
         let high: Vec<&&Task> = open.iter().filter(|t| t.due.is_none() && t.priority == Some("high")).collect();
         lines.push(format!(
-            "{undated} tâche(s) sans échéance{}",
+            "{undated} undated task(s){}",
             if high.is_empty() {
                 String::new()
             } else {
                 format!(
-                    ", dont prioritaires : {}",
+                    ", high priority: {}",
                     high.iter().take(5).map(|t| t.title.as_ref()).collect::<Vec<_>>().join(", ")
                 )
             }
         ));
     }
     if !st.conflicts.is_empty() {
-        lines.push(format!("⚠ {} conflit(s) de synchronisation à résoudre dans l'application.", st.conflicts.len()));
+        lines.push(format!("⚠ {} sync conflict(s) to resolve.", st.conflicts.len()));
     }
     let inv = st.invalid();
     if !inv.is_empty() {
         lines.push(format!(
-            "⚠ {} fichier(s) illisible(s) : {}",
+            "⚠ {} unreadable file(s): {}",
             inv.len(),
             inv.iter().take(3).map(|(i, _)| *i).collect::<Vec<_>>().join(", ")
         ));

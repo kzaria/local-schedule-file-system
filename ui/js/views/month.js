@@ -71,7 +71,7 @@ export function renderMonth(app, el) {
       const cls = ['day-cell', m !== month ? 'out' : '', n === today ? 'today' : '', d >= 5 ? 'weekend' : ''].join(' ');
       const first = dd === 1 ? ` first" data-m="${MONTHS_SHORT[m - 1]}` : '';
       cells += `<div class="${cls}" data-day="${n}" style="grid-column:${d + 1}"><span class="num${first}">${dd}</span></div>`;
-      if (hiddenCount[d]) items += `<div class="more" data-more="${n}" style="grid-column:${d + 1};grid-row:${lanes + 2}">+${hiddenCount[d]} autre${hiddenCount[d] > 1 ? 's' : ''}</div>`;
+      if (hiddenCount[d]) items += `<div class="more" data-more="${n}" style="grid-column:${d + 1};grid-row:${lanes + 2}">+${hiddenCount[d]} more</div>`;
     }
     rows += `<div class="week-row" style="grid-template-rows:30px repeat(${lanes}, 22px) 1fr">${cells}${items}</div>`;
   }
@@ -220,7 +220,7 @@ function renderCompact(app, el, evs, start, month, today) {
   const dayTasks = S.tasks.filter((t) => t.due && dayOf(t.due) === sel && t.status !== 'done' && t.status !== 'cancelled');
   const list = dayEvs.length || dayTasks.length
     ? `<div class="card">${dayEvs.map((e) => rowHtml(e, sel)).join('')}${dayTasks.map((t) => rowHtml(t, sel, true)).join('')}</div>`
-    : `<div class="empty">Rien de prévu.<br><button class="btn" data-new-day style="margin-top:10px">Ajouter</button></div>`;
+    : `<div class="empty">Nothing scheduled.<br><button class="btn" data-new-day style="margin-top:10px">Add</button></div>`;
   el.innerHTML = `<div class="month compact swap"><div class="month-dows">${DAYS_SHORT.map((d) => `<div>${d[0].toUpperCase()}</div>`).join('')}</div>
     <div class="month-grid">${rows}</div>
     <div class="month-day-list"><div class="day-group"><h4>${cap(fmtDay(sel))}</h4>${list}</div></div></div>`;

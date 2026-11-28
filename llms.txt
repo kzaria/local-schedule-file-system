@@ -1,0 +1,155 @@
+# Agenda — Autonomous AI Agent Setup & Power-User Playbook
+
+> **Local-first calendar & task manager** built in zero-dependency Rust + Tauri 2.
+> Simple graphical app for humans (Linux, macOS, Android, web). Maximally composable,
+> token-efficient AI-native engine underneath (CLI + 21-tool MCP server + plain Markdown+YAML files).
+>
+> Repo: https://github.com/kzaria/local-schedule-file-system (MIT License)
+
+---
+
+## 1. Autonomous Installation (For AI Agents Setting Up Agenda for a User)
+
+If the user asked you to install and configure Agenda for them, follow these steps without asking unnecessary questions:
+
+### Step 1 — Install the static CLI & initialize the folder (no `sudo` required)
+
+Choose an existing synced folder if the user has one (e.g. Syncthing `~/Sync/agenda` or `~/Documents/Agenda`), otherwise default to `~/agenda`. Run:
+
+```sh
+curl -fsSL https://raw.githubusercontent.com/kzaria/local-schedule-file-system/main/install.sh | \
+  sh -s -- --non-interactive --json --dir ~/agenda
+```
+
+What this does automatically:
+- Detects OS (`linux`/`macos`) and CPU (`x86_64`/`aarch64`/`arm64`).
+- Downloads the matching static binary (~1.6 MB, zero dependencies) from GitHub Releases.
+- Verifies its SHA-256 checksum against `SHA256SUMS` (aborts on mismatch).
+- Installs to `~/.local/bin/agenda` (override with `--prefix /path`).
+- Writes `~/.config/agenda/config` (`dir=...`) and runs `agenda init` if the folder is new (never overwrites existing data).
+- Outputs a single JSON object on stdout: `{"ok":true,"version":"...","bin":"...","in_path":...,"dir":"...","tz":"...","mcp_config":{...}}`.
+
+Optional flags you can add to `install.sh`:
+- `--desktop` — also downloads the native desktop app (`.deb`/`.AppImage` on Linux, `.dmg` on macOS) into `~/Downloads` (SHA-256 verified).
+- `--android` — also downloads `agenda.apk` into `~/Downloads` (SHA-256 verified).
+- `--mcp claude-code` — automatically registers the MCP server if `claude` CLI is installed.
+- `--mcp claude-desktop|cursor|opencode|hermes|json` — outputs the ready-to-use MCP config block.
+
+### Step 2 — Verify installation & timezone
+
+```sh
+~/.local/bin/agenda --version
+~/.local/bin/agenda schema
+~/.local/bin/agenda brief --ids
+```
+
+- If `in_path` was `false`, either add `~/.local/bin` to the user's shell profile (`~/.bashrc` or `~/.zshrc`) or invoke `~/.local/bin/agenda` directly.
+- On UTC servers/VPS, set `TZ` (e.g. `TZ=America/New_York` or `TZ=Europe/Paris`) in the MCP `env` block or shell environment.
+
+### Step 3 — Connect to the user's AI client (MCP or direct CLI)
+
+- **If you have shell/terminal access**: prefer calling the **CLI directly** (`agenda query`, `agenda show`, `agenda batch`, `agenda brief --ids`). It uses ~10× fewer tokens than loading all 21 MCP tool schemas, supports exact `--fields` projection and compact `--format tsv|jsonl|count`, and starts in <5 ms.
+- **If the user uses an MCP-only client** (Claude Desktop, Cursor, OpenCode, Hermes, Claude Code): use the `mcp_config` returned by `install.sh`, or see `docs/AI-AGENTS.md` for copy-paste configs.
+
+### Step 4 — Offer multi-device sync & apps (optional, tell the user)
+
+- **Desktop**: `Agenda_amd64.deb`, `Agenda_amd64.AppImage`, Arch `PKGBUILD`, or `Agenda_universal.dmg` (macOS).
+- **Android**: `agenda.apk` — point it to the same synced folder.
+- **Browser**: `agenda serve` launches the exact same UI on `http://127.0.0.1:8421` + iCalendar feed `/agenda.ics`.
+- **Sync**: recommend Syncthing (encrypted P2P, no cloud account), Git, rsync, or Nextcloud.
+
+---
+
+## 2. AI-Native CLI Contract (Maximum Flexibility, Minimum Tokens)
+
+Every read command is composable like LEGO bricks: choose **what** you want, **which exact fields** you want, and **which output format** you want.
+
+### Discover everything in 1 call (~300 tokens)
+```sh
+agenda schema              # compact JSON: fields, relative dates, query filters, formats
+agenda help query          # focused help for a single command
+agenda call help           # list all 36 core API methods
+```
+
+### Universal output controls (work on `query`, `list`, `tasks`, `show`, `search`, `free`, `folders`, `calendars`)
+- `--fields f1,f2,...` — return **only** those exact fields (including arbitrary custom YAML fields like `client`, `coef`, `course`, `sprint`!). Special values: `all` (full item + `body` + `extra`), `raw` (original Markdown file).
+- `--format text|tsv|jsonl|json|count` — `tsv` is the most token-efficient for tables (~40% fewer tokens than JSON); `jsonl` streams one compact JSON object per line; `count` returns just an integer.
+- `--omit-empty` — strip `null`, `""`, `false`, and `[]` fields.
+- `--dry-run` — validate and preview `add`, `set`, `mv`, `rm`, `done`, or `batch` without touching disk.
+
+### Unified `agenda query` (events + recurring occurrences + ICS subscriptions + tasks)
+
+Relative dates accepted everywhere (`--from`, `--to`, `--due-before`, `--due-after`, `--scheduled-before`, `--scheduled-after`):
+`today`, `tomorrow`, `yesterday`, `this-week`, `next-week`, `last-week`, `this-month`, `next-month`, `YYYY-MM`, `+Nd`, `-Nd`.
+
+```sh
+# 1. Only 2 fields of a specific item
+agenda show "report" --fields status,due --format json
+
+# 2. All actionable tasks next week, with ALL fields (body + custom YAML), compact
+agenda query --kind task --from next-week --actionable --fields all --omit-empty --format json
+
+# 3. Everything next week (tasks + expanded recurring events + ICS subscriptions) as compact TSV
+agenda query --from next-week --expand --fields kind,start,due,title,location --format tsv
+
+# 4. Just count overdue actionable tasks (1 token!)
+agenda query --kind task --actionable --due-before yesterday --count
+
+# 5. Group tasks by folder or status
+agenda query --kind task --group-by folder --format json
+
+# 6. Query by arbitrary custom YAML metadata
+agenda query --where client=acme --where billable=true --fields id,title,estimate --format tsv
+
+# 7. Compact human+agent overview with IDs for follow-up mutations
+agenda brief --days 7 --ids
+```
+
+### Atomic writes, natural language (EN + FR), and ID chaining
+
+```sh
+# Natural language (works in both English and French!)
+agenda add 'Dentist Friday 2pm-3pm @"Downtown Clinic" #health remind 15m'
+agenda add "Submit Q4 report tomorrow !high ~45m https://docs.example.com/q4" --folder work/q4
+
+# Update specific fields (empty value removes field; custom YAML keys work too)
+agenda set "report" status=doing priority=high client=acme
+
+# Move/rename to another subfolder and auto-update all parent/links references
+agenda mv "report" --folder archive/2026
+
+# Atomic batch: create parent + linked subtasks in 1 transaction & 1 undo step ($0 = first created ID)
+agenda batch --label "Q4 launch" '[
+  {"op":"create","kind":"task","folder":"work/q4","fields":{"title":"Q4 Launch","due":"2026-12-15","priority":"high"}},
+  {"op":"create","kind":"task","folder":"work/q4","fields":{"title":"Write announcement","parent":"$0","estimate":"1h"}},
+  {"op":"add","text":"Launch review next Monday 10am-11am","folder":"work/q4"}
+]'
+
+# Undo / redo (persists across CLI invocations!)
+agenda undo
+agenda redo
+```
+
+### Direct Markdown+YAML editing
+
+Every item is a plain UTF-8 file in `<dir>/events/` or `<dir>/tasks/`. Format is documented in `<dir>/AGENDA.md` (`docs/AGENDA.md`). Unknown YAML front-matter keys and comments are preserved byte-for-byte.
+
+---
+
+## 3. Safety Guarantees
+
+- **No permanent deletion**: `rm` / `agenda_delete` moves files into `.trash/`; every write is undoable via `agenda undo`.
+- **Atomic writes**: written to `.syncthing.<name>.tmp` + `fsync` + rename (never triggers partial Syncthing syncs).
+- **Three-way merge**: concurrent edits to different fields merge automatically; same-field conflicts preserve the external version and create a `*.agenda-conflict-*.md` file for resolution.
+- **Zero network / strict path containment**: CLI and MCP server cannot access files outside `--dir` (except the local undo journal in `~/.local/state/agenda/`).
+
+---
+
+## 4. Full Documentation Links
+
+- Overview & features: https://github.com/kzaria/local-schedule-file-system/blob/main/README.md
+- Per-platform installation (Linux, macOS, Android, VPS): https://github.com/kzaria/local-schedule-file-system/blob/main/INSTALL.md
+- Markdown+YAML file format specification: https://github.com/kzaria/local-schedule-file-system/blob/main/docs/AGENDA.md
+- Complete AI Agents guide (CLI recipes + 21 MCP tools): https://github.com/kzaria/local-schedule-file-system/blob/main/docs/AI-AGENTS.md
+- Reusable Agent Skill (`SKILL.md` format): https://github.com/kzaria/local-schedule-file-system/blob/main/docs/agent-skill.md
+- Forking, customizing & building from source: https://github.com/kzaria/local-schedule-file-system/blob/main/CONTRIBUTING.md

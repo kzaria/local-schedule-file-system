@@ -11,21 +11,21 @@ import { swipe } from '../swipe.js';
 import { taskPills } from './agenda.js';
 
 const LANES = [
-  { k: 'todo', t: 'À faire', c: 'var(--text-3)' },
-  { k: 'doing', t: 'En cours', c: 'var(--accent)' },
-  { k: 'waiting', t: 'En attente', c: 'var(--warn)' },
-  { k: 'done', t: 'Terminé', c: 'var(--ok)' },
+  { k: 'todo', t: 'To do', c: 'var(--text-3)' },
+  { k: 'doing', t: 'In progress', c: 'var(--accent)' },
+  { k: 'waiting', t: 'Waiting', c: 'var(--warn)' },
+  { k: 'done', t: 'Done', c: 'var(--ok)' },
 ];
 const PRIO = { high: 0, normal: 1, low: 2 };
 
-/** Groupes par échéance, pour lire une longue liste sans tout faire défiler. */
+/** Group tasks by due date for readability. */
 function groups(list, today) {
   const g = [
-    ['En retard', (d) => d !== null && d < today],
-    ["Aujourd'hui", (d) => d === today],
-    ['Cette semaine', (d) => d !== null && d > today && d <= today + 7],
-    ['Plus tard', (d) => d !== null && d > today + 7],
-    ['Sans échéance', (d) => d === null],
+    ['Overdue', (d) => d !== null && d < today],
+    ['Today', (d) => d === today],
+    ['This week', (d) => d !== null && d > today && d <= today + 7],
+    ['Later', (d) => d !== null && d > today + 7],
+    ['No due date', (d) => d === null],
   ];
   const due = (t) => (t.due ? dayOf(t.due) : null);
   return g.map(([name, test]) => [name, list.filter((t) => test(due(t)))]).filter(([, l]) => l.length);
@@ -60,18 +60,18 @@ export function renderTasks(app, el, keep) {
     const done = t.status === 'done';
     const late = t.due && dayOf(t.due) < today && !done;
     return `<div class="tcard ${late ? 'late' : ''}" data-id="${esc(t.id)}">
-      <button class="check ${done ? 'on' : ''} ${t.priority === 'high' ? 'prio-high' : ''}" data-check aria-label="${done ? 'Rouvrir' : 'Terminer'}"></button>
+      <button class="check ${done ? 'on' : ''} ${t.priority === 'high' ? 'prio-high' : ''}" data-check aria-label="${done ? 'Reopen' : 'Complete'}"></button>
       <div class="body ${done ? 'done-txt' : ''}"><b>${esc(t.title)}</b><div class="meta">${taskPills(t)}</div></div></div>`;
   };
   const laneBody = (l) => {
     const list = byLane[l.k];
-    if (!list.length) return `<div class="empty-lane">Aucune tâche</div>`;
+    if (!list.length) return `<div class="empty-lane">No tasks</div>`;
     if (l.k === 'done' || list.length < 6) return list.map(card).join('');
     return groups(list, today).map(([name, items]) => `<div class="tgroup"><span>${name}</span><small>${items.length}</small></div>${items.map(card).join('')}`).join('');
   };
 
   el.innerHTML = `<div class="tasks ${keep ? '' : 'swap'}">
-    <form class="task-add"><input placeholder="${narrow ? 'Nouvelle tâche… « vendredi !haute #cours »' : 'Nouvelle tâche… ex. « Rendre le rapport vendredi !haute #cours »'}" aria-label="Nouvelle tâche" autocomplete="off" enterkeyhint="done"><button class="btn primary">Ajouter</button></form>
+    <form class="task-add"><input placeholder="${esc(narrow ? 'New task… "Friday !high #work"' : 'New task… e.g. "Submit report Friday !high #work"')}" aria-label="New task" autocomplete="off" enterkeyhint="done"><button class="btn primary">Add</button></form>
     <div class="lane-tabs" role="tablist">${LANES.map((l, i) => `<button role="tab" data-status="${l.k}" data-tab="${i}" aria-selected="${i === idx}" style="--c:${l.c}"><i></i>${l.t}<span class="count">${byLane[l.k].length}</span></button>`).join('')}<span class="lane-ink" aria-hidden="true"></span></div>
     <div class="board"><div class="board-track" style="--lane:${idx}">${LANES.map((l) => `<section class="lane" data-status="${l.k}" style="--c:${l.c}"><h4><i></i>${l.t}<span class="count">${byLane[l.k].length}</span></h4><div class="cards">${laneBody(l)}</div></section>`).join('')}</div></div></div>`;
   el.querySelectorAll('.cards').forEach((c, i) => (c.scrollTop = scrolls[i] || 0));
@@ -118,7 +118,7 @@ export function renderTasks(app, el, keep) {
     input.value = '';
     try {
       const r = await app.act('add', { text, kind: 'task' }, false);
-      app.toast(`Ajoutée : ${r.summary}`, { undo: true });
+      app.toast(`Added: ${r.summary}`, { undo: true });
     } catch (err) {
       input.value = text;
     }
@@ -158,7 +158,7 @@ export function renderTasks(app, el, keep) {
         const st = lane?.dataset.status;
         if (!st || st === t.status) return app.render();
         if (st === 'done') app.act('task_done', { id: t.id, done: true }, `✓ ${t.title}`).catch(() => {});
-        else app.act('update', { id: t.id, fields: { status: st, done_at: null } }, `« ${t.title} » → ${LANES.find((l) => l.k === st).t}`).catch(() => {});
+        else app.act('update', { id: t.id, fields: { status: st, done_at: null } }, `"${t.title}" → ${LANES.find((l) => l.k === st).t}`).catch(() => {});
       },
       cancel: () => {
         ghost?.remove();
@@ -171,7 +171,7 @@ export function renderTasks(app, el, keep) {
       e.stopPropagation();
       const done = t.status !== 'done';
       e.currentTarget.classList.toggle('on', done);
-      setTimeout(() => app.act('task_done', { id: t.id, done }, done ? `✓ ${t.title}` : `Rouverte : ${t.title}`).catch(() => {}), 180);
+      setTimeout(() => app.act('task_done', { id: t.id, done }, done ? `✓ ${t.title}` : `Reopened: ${t.title}`).catch(() => {}), 180);
     });
   }
 }

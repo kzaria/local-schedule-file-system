@@ -77,7 +77,7 @@ app.toast = (msg, opts = {}) => {
   const box = $('#toasts');
   const el = h(`<div class="toast ${opts.error ? 'error' : ''}"><span>${esc(msg)}</span></div>`);
   if (opts.undo) {
-    const b = h('<button>Annuler</button>');
+    const b = h('<button>Undo</button>');
     b.onclick = () => {
       dismiss();
       app.undo();
@@ -126,9 +126,9 @@ app.act = async (method, params, label) => {
     S.cachedMetaVersion = -1;
     await app.refresh({ full: true });
     if (r && r.conflicts && r.conflicts.length) {
-      app.toast(`Modifié ailleurs entre-temps : « ${r.conflicts.join(', ')} » conservé(s), votre version est dans les conflits`, { action: { label: 'Voir', run: () => openConflicts(app) } });
+      app.toast(`Changed elsewhere: kept "${r.conflicts.join(', ')}", your edit is saved in Conflicts`, { action: { label: 'Review', run: () => openConflicts(app) } });
     } else if (label !== false) {
-      app.toast(label || cap(r?.undo || 'Enregistré'), { undo: true });
+      app.toast(label || cap(r?.undo || 'Saved'), { undo: true });
     }
     scheduleReminders(app);
     return r;
@@ -145,7 +145,7 @@ app.undo = async () => {
     S.version = r.version;
     S.cachedMetaVersion = -1;
     await app.refresh({ full: true });
-    app.toast(`Annulé : ${r.undone}`, { action: { label: 'Rétablir', run: app.redo } });
+    app.toast(`Undone: ${r.undone}`, { action: { label: 'Redo', run: app.redo } });
     scheduleReminders(app);
   } catch (e) {
     app.error(e);
@@ -157,7 +157,7 @@ app.redo = async () => {
     S.version = r.version;
     S.cachedMetaVersion = -1;
     await app.refresh({ full: true });
-    app.toast(`Rétabli : ${r.redone}`);
+    app.toast(`Redone: ${r.redone}`);
   } catch (e) {
     app.error(e);
   }
@@ -184,7 +184,7 @@ app.choose = (title, text, options) =>
       }
     };
     document.addEventListener('keydown', key, true);
-    for (const o of [{ label: 'Annuler', value: null }, ...options]) {
+    for (const o of [{ label: 'Cancel', value: null }, ...options]) {
       const b = h(`<button class="btn ${o.primary ? 'primary' : ''}">${esc(o.label)}</button>`);
       b.onclick = () => done(o.value);
       foot.append(b);
@@ -196,18 +196,18 @@ app.choose = (title, text, options) =>
     foot.lastChild.focus();
   });
 
-/** Déplacement d'un événement (glisser-déposer), avec choix pour les séries. */
+/** Move an event (drag-and-drop), prompting for recurring series. */
 app.moveEvent = async (ev, start, end) => {
-  if (ev.readonly) return app.toast('Abonnement en lecture seule', { error: true });
+  if (ev.readonly) return app.toast('Read-only subscription', { error: true });
   let scope = 'one';
   if (ev.recurring) {
-    scope = await app.choose('Événement répété', `Déplacer « ${ev.title} » :`, [
-      { label: 'Toute la série', value: 'all' },
-      { label: 'Cette occurrence', value: 'one', primary: true },
+    scope = await app.choose('Repeating event', `Move "${ev.title}":`, [
+      { label: 'Entire series', value: 'all' },
+      { label: 'This occurrence', value: 'one', primary: true },
     ]);
     if (!scope) return app.render();
   }
-  await app.act('move', { id: ev.id, start, end, occurrence: ev.occurrence, scope }, `« ${ev.title} » déplacé`).catch(() => {});
+  await app.act('move', { id: ev.id, start, end, occurrence: ev.occurrence, scope }, `Moved "${ev.title}"`).catch(() => {});
 };
 
 app.calendarColor = (name) => S.calendars.find((c) => c.name === name)?.color;
@@ -325,7 +325,7 @@ function title() {
     case 'agenda':
       return monthTitle(S.agendaTop ?? todayN());
     case 'tasks':
-      return 'Tâches';
+      return 'Tasks';
   }
   return 'Agenda';
 }
@@ -449,7 +449,7 @@ async function watchLoop() {
         S.cachedMetaVersion = -1;
         await app.refresh({ full: true, background: true });
         scheduleReminders(app);
-        if (external && document.visibilityState === 'visible') app.toast('Agenda mis à jour (modification externe)');
+        if (external && document.visibilityState === 'visible') app.toast('Agenda updated (external change)');
       }
     } catch (e) {
       await new Promise((res) => setTimeout(res, 4000));
@@ -464,7 +464,7 @@ function showConflicts(n) {
     return;
   }
   b.hidden = false;
-  b.innerHTML = `${icon('alert')}<span style="flex:1"><b>${n} conflit${n > 1 ? 's' : ''} de synchronisation</b> — deux versions d'un même élément existent. Rien n'a été perdu.</span><button class="btn">Résoudre</button>`;
+  b.innerHTML = `${icon('alert')}<span style="flex:1"><b>${n} sync conflict${n > 1 ? 's' : ''}</b> — two versions of the same item exist. Nothing was lost.</span><button class="btn">Resolve</button>`;
   $('button', b).onclick = () => openConflicts(app);
 }
 app.showConflicts = showConflicts;
@@ -612,7 +612,7 @@ app.start = async () => {
   await app.refresh({ full: true }).catch(app.error);
   showConflicts(S.info.conflicts);
   if (S.info.invalid && S.info.invalid.length) {
-    app.toast(`${S.info.invalid.length} fichier(s) illisible(s) ignoré(s) : ${S.info.invalid[0].id}`, { error: true });
+    app.toast(`${S.info.invalid.length} unreadable file(s) skipped: ${S.info.invalid[0].id}`, { error: true });
   }
   S.ready = true;
   document.body.dataset.ready = '1';

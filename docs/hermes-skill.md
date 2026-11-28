@@ -1,98 +1,31 @@
 ---
 name: agenda
-description: Lire et modifier l'agenda et les tâches de l'utilisateur (dossier Markdown/YAML local-first). À utiliser pour « qu'est-ce que j'ai demain », planifier un rendez-vous, trouver un créneau libre, ajouter ou terminer une tâche, préparer la journée.
+description: Read, query, and manage the user's local-first Markdown/YAML calendar and tasks via the `agenda` MCP server or AI-native CLI.
 ---
 
-# Skill « agenda »
+# Agenda Skill for Hermes
 
-L'agenda de l'utilisateur est un **dossier de fichiers Markdown** synchronisé par
-Syncthing entre son PC, son Mac, son téléphone et ce serveur. Tu y accèdes par le
-serveur MCP `agenda` (recommandé) ou par la CLI `agenda --json`. Tu n'as besoin
-d'aucun autre accès : ni réseau, ni reste du disque.
+> This file mirrors [`docs/agent-skill.md`](agent-skill.md) with Hermes-specific MCP configuration.
 
-## Installation (une fois, sur le VPS)
+## Installation (Once on the VPS / Host)
 
-1. CLI : `sudo curl -Lo /usr/local/bin/agenda https://github.com/kzaria/local-schedule-file-system/releases/latest/download/agenda-linux-x86_64 && sudo chmod +x /usr/local/bin/agenda`
-   (`agenda-linux-aarch64` sur un serveur ARM).
-2. Déclarer le serveur MCP dans `~/.hermes/config.yaml` (fichier
-   `vps/hermes-mcp.yaml` de `agenda-extras.tar.gz`) :
-
+1. Install the static CLI (no `sudo`, SHA-256 verified):
+   ```sh
+   curl -fsSL https://raw.githubusercontent.com/kzaria/local-schedule-file-system/main/install.sh | \
+     sh -s -- --dir ~/agenda --mcp hermes
+   ```
+2. Add the printed MCP block to `~/.hermes/config.yaml`:
    ```yaml
    mcp_servers:
      agenda:
-       command: /usr/local/bin/agenda
+       command: /home/<user>/.local/bin/agenda
        args: ["--dir", "/home/<user>/agenda", "mcp"]
        env:
          TZ: Europe/Paris
    ```
-3. Copier ce fichier en `~/.hermes/skills/agenda/SKILL.md`.
-4. Moindre privilège : si Hermes tourne dans un conteneur, ne monter que
-   `/home/<user>/agenda` (lecture-écriture). Le serveur MCP n'écrit que dans ce
-   dossier et dans `~/.local/state/agenda/` (journal d'annulation).
+3. Copy [`docs/agent-skill.md`](agent-skill.md) to `~/.hermes/skills/agenda/SKILL.md`.
+4. Least privilege: if running in a container, mount only the agenda folder (read-write). `agenda mcp` never accesses the network or files outside `--dir` (plus `~/.local/state/agenda/` for the undo journal).
 
-## Outils MCP
+## Usage Rules
 
-| Outil | Usage |
-|---|---|
-| `agenda_brief` | **Toujours en premier** : résumé (~500 tokens) d'aujourd'hui, des 7 jours à venir, des tâches en retard/à échéance/planifiées, des conflits |
-| `agenda_list` | occurrences d'événements sur une période (`from`, `to` ou `days`) + tâches à échéance/planifiées |
-| `agenda_query` | requête composable : `folder`, `calendars`, `tags`, `status`, `priority`, `parent`, `has_url`, `due_*`, `scheduled_*`, `actionable`, `q`, champs YAML libres `where` |
-| `agenda_folders` | arborescence des sous-dossiers sous `events/` et `tasks/` avec compteurs |
-| `agenda_free` | créneaux libres (`from`, `to`, `min_minutes`, `day_start`, `day_end`) |
-| `agenda_search` | recherche plein texte, insensible aux accents |
-| `agenda_calendars` | liste les calendriers existants (noms, couleurs, abonnements) |
-| `agenda_add` | ajout en **français naturel** (avec extraction auto des URLs) + `folder` optionnel |
-| `agenda_add_event` / `agenda_add_task` | ajout avec des champs explicites (`folder`, `url`, `parent`, `links`, `scheduled`, `defer`, `estimate`, `extra`) |
-| `agenda_get` | un élément complet (champs, notes, `extra`, révision) |
-| `agenda_update` | modifier des champs (`null` supprime) |
-| `agenda_move` | déplacer / redimensionner un événement ou une seule occurrence (`scope: "one" \| "all"`) |
-| `agenda_refile` | déplacer / renommer un fichier dans un autre sous-dossier en mettant à jour `parent`/`links` |
-| `agenda_batch` | lot atomique d'écritures (1 seul `agenda_undo`, chaînage `"$0"`, `"$1"`…) |
-| `agenda_complete_task` | terminer / rouvrir une tâche |
-| `agenda_delete` | mettre à la corbeille, ou supprimer une seule occurrence (`occurrence`) |
-| `agenda_tasks` | tâches ouvertes (filtrables par `status`, `folder`, `calendar`, `tag`, `parent`) |
-| `agenda_conflicts` | lister les conflits de synchronisation champ par champ |
-| `agenda_undo` / `agenda_redo` | annuler ou rétablir la dernière opération |
-
-Équivalents CLI : `agenda brief`, `agenda --json list --from 2026-10-01 --to 2026-10-07`,
-`agenda --json free --min 60`, `agenda add "…"`, `agenda done "mot du titre"`,
-`agenda --json call <méthode> '<json>'` (voir `agenda call help`).
-
-## Règles
-
-1. **Commence par `agenda_brief`**, puis précise avec `agenda_list` si besoin.
-2. Dates : `AAAA-MM-JJ` (journée entière) ou `AAAA-MM-JJ HH:MM` (heure locale de
-   l'utilisateur, Europe/Paris). Ne convertis pas en UTC.
-3. Avant d'ajouter un rendez-vous, vérifie les conflits avec `agenda_free` ou
-   `agenda_list`. Signale un chevauchement plutôt que de l'ignorer.
-4. Après `agenda_add`, **relis le résumé renvoyé** (date, heure, type) et corrige
-   avec `agenda_update` si la phrase a été mal comprise.
-5. Pour modifier, passe **uniquement les champs à changer**. Si la réponse contient
-   `conflicts`, quelqu'un d'autre a modifié le même champ : sa version est gardée,
-   la tienne est dans un fichier de conflit que l'utilisateur tranchera dans l'app.
-   Préviens-le.
-6. Ne supprime rien sans demande explicite. Une suppression va dans `.trash/` et
-   reste récupérable.
-7. Événement répété : pour une seule date, utilise `agenda_delete` avec
-   `occurrence` (valeur du champ `occurrence` de `agenda_list`), ou ajoute la date
-   au champ `except`. Pour décaler une seule occurrence, supprime-la et crée un
-   événement séparé.
-8. Priorités de tâches : `high`, `medium`, `low`. Statuts : `todo`, `doing`,
-   `waiting`, `done`, `cancelled`.
-9. Rappels : `alarm: ["15m", "1d"]` (avant le début), `"none"` pour aucun. Les
-   rappels partent vers le téléphone de l'utilisateur via ntfy (service
-   `agenda-remind`), inutile de les envoyer toi-même.
-10. Tu peux aussi lire ou écrire les fichiers directement (format dans
-    `AGENDA.md` à la racine du dossier) : écris de façon atomique (fichier
-    temporaire puis renommage) et conserve les champs que tu ne connais pas.
-
-## Exemples
-
-- « Qu'est-ce que j'ai demain ? » → `agenda_brief` (ou `agenda_list` avec `days: 1`
-  à partir de demain), puis réponse courte.
-- « Cale-moi 1 h de sport cette semaine le soir » → `agenda_free` (`day_start:
-  "17:00"`, `day_end: "21:00"`, `min_minutes: 60`), propose un créneau, puis
-  `agenda_add_event` après accord.
-- « J'ai fini le rapport » → `agenda_search` (« rapport ») → `agenda_complete_task`.
-- Chaque matin (tâche planifiée Hermes) : `agenda_brief` puis message de 5 lignes
-  maximum à l'utilisateur.
+See [`docs/agent-skill.md`](agent-skill.md) for the complete token-optimal CLI & MCP operating rules, and [`docs/AI-AGENTS.md`](AI-AGENTS.md) for all 21 MCP tools and composable workflow recipes.

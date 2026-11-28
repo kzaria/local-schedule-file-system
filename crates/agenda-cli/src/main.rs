@@ -12,98 +12,98 @@ use std::io::Read as _;
 use std::path::PathBuf;
 use std::process::ExitCode;
 
-const HELP: &str = "agenda — agenda et tâches local-first, CLI modulaire (humains & agents IA)
+const HELP: &str = "agenda — local-first Markdown calendar & task manager (humans & AI agents)
 
-Usage : agenda [--dir DOSSIER] [--format text|tsv|jsonl|json|count] [--fields F1,F2|all] <commande> [options]
+Usage: agenda [--dir DIR] [--format text|tsv|jsonl|json|count] [--fields F1,F2|all] <command> [options]
 
-Consulter
-  brief [--days N] [--ids]   résumé court (~450 tokens ; --ids ajoute les identifiants)
-  today | week               aujourd'hui ou 7 jours (raccourcis de list)
+Read
+  brief [--days N] [--ids]   compact summary (~450 tokens; --ids appends item IDs)
+  today | week               today or next 7 days (list shortcuts)
   list [--from D] [--to D] [--days N] [--calendar C] [--limit N] [--no-tasks] [--no-subs]
-  query [FILTRES…] [TEXTE]   brique unifiée : événements + abonnements + tâches
-                               --kind all|event|task, --from/--to/--days (dates relatives :
+  query [FILTERS…] [TEXT]    unified query across events, subscriptions, and tasks
+                               --kind all|event|task, --from/--to/--days (relative dates:
                                today, tomorrow, yesterday, this-week, next-week, this-month, +7d, 2026-12),
                                --expand/--no-expand, --no-subs, --folder, --calendar, --tag, --status,
                                --priority, --parent, --has-url, --has-due, --actionable, --no-deferred,
                                --due-before/--due-after, --scheduled-before/--scheduled-after,
-                               --where CHAMP=VAL, --fuzzy, --sort, --offset, --limit, --group-by, --count
+                               --where KEY=VAL, --fuzzy, --sort, --offset, --limit, --group-by, --count
   tasks [--all] [--folder D] [--calendar C] [--tag T] [--status S] [--parent ID] [--no-deferred] [--limit N]
-  search TEXTE [--limit N] [--offset N] [--no-fuzzy]
-  show ID                    un élément (avec --fields f1,f2 : uniquement ces champs ; --fields all : tout)
-  folders | calendars        arborescence des dossiers / liste des calendriers
+  search TEXT [--limit N] [--offset N] [--no-fuzzy]
+  show ID                    single item (--fields f1,f2: only those fields; --fields all: everything)
+  folders | calendars        folder tree / calendar list
   free [--from D] [--to D] [--min 30] [--day-start 08:00] [--day-end 20:00]
-  conflicts                  conflits de synchronisation
+  conflicts                  sync conflicts
 
-Modifier
-  add TEXTE [--folder D] [--dry-run]   langage naturel (URL, @lieu, #tag, +cal, !prio, ~durée)
-  set ID CHAMP=VALEUR… [--dry-run]     modifier des champs (VALEUR vide : supprimer)
-  mv ID [--folder D] [--name N] [--no-refs] [--dry-run]   déplacer/renommer avec maj des liens
-  done ID | undone ID                  terminer / rouvrir une tâche
-  rm ID [--dry-run]                    mettre à la corbeille
-  batch [JSON | -] [--label L] [--dry-run]   lot atomique (chaînage $0/$1, 1 undo)
+Write
+  add TEXT [--folder D] [--dry-run]    natural language EN/FR (URL, @loc, #tag, +cal, !prio, ~est)
+  set ID KEY=VALUE… [--dry-run]        update fields (empty value deletes field)
+  mv ID [--folder D] [--name N] [--no-refs] [--dry-run]   move/rename and update parent/links refs
+  done ID | undone ID                  complete / reopen a task
+  rm ID [--dry-run]                    move to .trash/ (reversible via undo)
+  batch [JSON | -] [--label L] [--dry-run]   atomic batch ($0/$1 chaining, single undo)
   undo | redo
 
 iCalendar & Services
-  import FICHIER.ics [--calendar NOM]  |  export [--output FICHIER]
-  sub add NOM URL  |  sub update
-  serve [--addr 127.0.0.1:8421] [--token JETON]  |  mcp  |  remind [--exec CMD | --ntfy URL] [--once]
+  import FILE.ics [--calendar NAME]  |  export [--output FILE]
+  sub add NAME URL  |  sub update
+  serve [--addr 127.0.0.1:8421] [--token TOKEN]  |  mcp  |  remind [--exec CMD | --ntfy URL] [--once]
 
-Découverte & Divers
-  help [COMMANDE]            aide ciblée par commande
-  schema                     schéma machine compact (champs, dates relatives, filtres, formats)
-  init [DOSSIER] | config | call METHODE [JSON] | --version
+Discovery & Misc
+  help [COMMAND]             focused help for one command
+  schema                     compact machine-readable schema (fields, relative dates, filters, formats)
+  init [DIR] | config | call METHOD [JSON] | --version
 
-Options globales de sortie :
-  --fields F1,F2|all         ne renvoyer que ces champs (supporte champs YAML libres ex. coef ou extra.coef)
-  --format text|tsv|jsonl|json|count   (--json = --format json compact ; --pretty = JSON indenté)
-  --omit-empty | --compact   omettre les champs null / vides (--keep-empty pour les garder)
-  --count                    renvoyer uniquement le nombre de résultats
+Global output options:
+  --fields F1,F2|all         return only these fields (supports custom YAML keys e.g. coef or extra.coef)
+  --format text|tsv|jsonl|json|count   (--json = compact JSON; --pretty = indented JSON)
+  --omit-empty | --compact   omit null/empty fields (--keep-empty to include them)
+  --count                    print only the matching item count
 
-ID : chemin (events/2026-10/dentiste.md) ou mot unique du titre.
-Dossier : --dir, sinon $AGENDA_DIR, sinon ~/.config/agenda/config, sinon ~/agenda.
+ID: relative path (events/2026-10/dentist.md) or unique word from title.
+Folder: --dir, else $AGENDA_DIR, else ~/.config/agenda/config, else ~/agenda.
 ";
 
 fn help_cmd(cmd: &str) -> Option<&'static str> {
     Some(match cmd {
-        "query" => "agenda query [FILTRES…] [TEXTE] — requête unifiée (événements + abonnements + tâches)
-  Période  : --from D --to D --days N  (D : AAAA-MM-JJ, today, tomorrow, yesterday, this-week, next-week, this-month, 2026-12, +7d, -3d)
-             --expand (défaut avec --from/--to) | --no-expand | --no-subs | --include-hidden
-  Filtres  : --kind all|event|task  --folder D  --calendar C (répétable)  --tag T (répétable)
+        "query" => "agenda query [FILTERS…] [TEXT] — unified query (events + subscriptions + tasks)
+  Window   : --from D --to D --days N  (D: YYYY-MM-DD, today, tomorrow, yesterday, this-week, next-week, this-month, 2026-12, +7d, -3d)
+             --expand (default with --from/--to) | --no-expand | --no-subs | --include-hidden
+  Filters  : --kind all|event|task  --folder D  --calendar C (repeatable)  --tag T (repeatable)
              --status S  --priority P  --parent ID|none  --has-url  --has-due  --actionable  --no-deferred
              --due-before D  --due-after D  --scheduled-before D  --scheduled-after D
-             --where CHAMP=VAL (répétable, VAL vide = champ absent)  --fuzzy
-  Sortie   : --fields F1,F2|all  --format text|tsv|jsonl|json|count  --omit-empty  --sort CHAMP  --offset N  --limit N
+             --where KEY=VAL (repeatable, empty VAL = field absent)  --fuzzy
+  Output   : --fields F1,F2|all  --format text|tsv|jsonl|json|count  --omit-empty  --sort KEY  --offset N  --limit N
              --count  --group-by status|folder|calendar|priority|kind|date
-Exemples :
+Examples:
   agenda query --kind task --actionable --fields title,due --format tsv
   agenda query --from next-week --expand --fields kind,start,due,title,location --format tsv
   agenda query --kind task --from next-week --fields all --format json
   agenda query --kind task --actionable --due-before yesterday --count\n",
         "show" => "agenda show ID [--fields F1,F2|all|raw] [--format text|tsv|jsonl|json] [--omit-empty]
-  Affiche un élément. Sans --fields en mode texte : Markdown brut.
-  Avec --fields : uniquement les champs demandés (ex. --fields status,due ou --fields title,coef).\n",
+  Show one item. Without --fields in text mode: raw Markdown.
+  With --fields: only requested fields (e.g. --fields status,due or --fields title,coef).\n",
         "list" | "today" | "week" => "agenda list|today|week [--from D] [--to D] [--days N] [--calendar C] [--limit N] [--no-tasks] [--no-subs] [--fields F] [--format FMT]
-  Occurrences développées (répétitions + abonnements) et tâches de la période.
-  Accepte les dates relatives : agenda list --from next-week\n",
-        "search" => "agenda search TEXTE [--limit N] [--offset N] [--no-fuzzy] [--fields F] [--format FMT]
-  Recherche plein texte insensible aux accents (avec tolérance 1 faute sur mots ≥ 4 lettres, désactivable via --no-fuzzy).\n",
+  Expanded occurrences (recurrences + subscriptions) and tasks in the window.
+  Supports relative dates: agenda list --from next-week\n",
+        "search" => "agenda search TEXT [--limit N] [--offset N] [--no-fuzzy] [--fields F] [--format FMT]
+  Accent-insensitive full-text search (1-typo tolerance on words ≥ 4 chars; disable with --no-fuzzy).\n",
         "tasks" => "agenda tasks [--all] [--folder D] [--calendar C] [--tag T] [--status S] [--parent ID] [--no-deferred] [--limit N] [--offset N] [--fields F] [--format FMT]
-  Liste les tâches ouvertes (--all inclut terminées/annulées).\n",
+  List open tasks (--all includes done/cancelled).\n",
         "brief" => "agenda brief [--days N] [--ids] [--format text|json]
-  Résumé compact (~450 tokens). --ids ajoute [id] pour pouvoir modifier un élément sans second appel.\n",
-        "add" => "agenda add TEXTE [--folder D] [--dry-run] [--fields F] [--format FMT]
-  Ajout en français naturel : URL, @lieu, #tags, +calendrier, !haute/!basse, ~45m (durée estimée), répétitions.\n",
-        "set" => "agenda set ID CHAMP=VALEUR… [--dry-run] [--fields F] [--format FMT]
-  Modifie des champs (VALEUR vide supprime ; listes séparées par virgules pour tags, alarm, except, links).\n",
+  Compact situation summary (~450 tokens). --ids appends [id] so agents can act without a second lookup.\n",
+        "add" => "agenda add TEXT [--folder D] [--dry-run] [--fields F] [--format FMT]
+  Natural language (EN & FR): URL, @location, #tags, +calendar, !high/!low, ~45m (estimate), recurrences.\n",
+        "set" => "agenda set ID KEY=VALUE… [--dry-run] [--fields F] [--format FMT]
+  Update fields (empty value deletes; comma-separated lists for tags, alarm, except, links).\n",
         "mv" | "refile" => "agenda mv ID [--folder D] [--name N] [--no-refs] [--dry-run] [--fields F] [--format FMT]
-  Déplace/renomme un fichier dans un sous-dossier et met à jour les références parent/links.\n",
+  Move/rename a file to another subfolder and rewrite parent/links references automatically.\n",
         "batch" => "agenda batch [JSON | -] [--label L] [--dry-run] [--fields F] [--format FMT]
-  Exécute un lot d'opérations atomiquement (1 undo, rollback en cas d'erreur, chaînage $0/$1).
-  Accepte un tableau JSON [{\"op\":\"create\",...}] ou {\"ops\":[...],\"label\":\"...\"} en argument ou sur stdin.\n",
+  Execute multiple write operations atomically (single undo, full rollback on error, $0/$1 ID chaining).
+  Accepts a JSON array [{\"op\":\"create\",...}] or {\"ops\":[...],\"label\":\"...\"} as argument or on stdin.\n",
         "free" => "agenda free [--from D] [--to D] [--min 30] [--day-start 08:00] [--day-end 20:00] [--fields F] [--format FMT]
-  Calcule les créneaux libres (dates relatives supportées, ex. --from next-week --min 60).\n",
+  Find free time slots (supports relative dates, e.g. --from next-week --min 60).\n",
         "schema" => "agenda schema [--format json|text]
-  Renvoie le schéma compact des champs, dates relatives, filtres et formats disponibles.\n",
+  Compact machine-readable schema of fields, relative dates, filters, and output formats.\n",
         _ => return None,
     })
 }
@@ -125,7 +125,7 @@ impl Format {
             "jsonl" | "ndjson" => Ok(Format::Jsonl),
             "json" => Ok(Format::Json),
             "count" => Ok(Format::Count),
-            other => Err(format!("format inconnu : {other} (attendu : text, tsv, jsonl, json, count)")),
+            other => Err(format!("unknown format: {other} (expected: text, tsv, jsonl, json, count)")),
         }
     }
 
@@ -307,16 +307,16 @@ impl Args {
             if let Some(f) = a.strip_prefix("--") {
                 if let Some((k, v)) = f.split_once('=') {
                     if !WITH_VALUE.contains(&k) {
-                        return Err(format!("option inconnue ou sans valeur : --{k} (voir « agenda help »)"));
+                        return Err(format!("unknown or flag-only option: --{k} (see `agenda help`)"));
                     }
                     flags.push((k.to_string(), Some(v.to_string())));
                 } else if WITH_VALUE.contains(&f) {
-                    let v = it.next().ok_or_else(|| format!("valeur manquante pour --{f}"))?;
+                    let v = it.next().ok_or_else(|| format!("missing value for --{f}"))?;
                     flags.push((f.to_string(), Some(v)));
                 } else if BOOL_FLAGS.contains(&f) {
                     flags.push((f.to_string(), None));
                 } else {
-                    return Err(format!("option inconnue : --{f} (voir « agenda help »)"));
+                    return Err(format!("unknown option: --{f} (see `agenda help`)"));
                 }
             } else {
                 pos.push(a);
@@ -393,7 +393,7 @@ fn main() -> ExitCode {
                 return ExitCode::SUCCESS;
             }
             if cmd == "help" {
-                return die(&format!("pas d'aide dédiée pour « {t} » (voir « agenda help »)"));
+                return die(&format!("no dedicated help for `{t}` (see `agenda help`)"));
             }
         }
         print!("{HELP}");
@@ -449,7 +449,7 @@ fn main() -> ExitCode {
         if ctx.fmt != Format::Text {
             emit(&ctx, &v, &["dir", "source", "config"]);
         } else {
-            println!("dossier : {}\nsource  : {source}\nconfig  : {}", dir.display(), config_file().display());
+            println!("dir    : {}\nsource : {source}\nconfig : {}", dir.display(), config_file().display());
         }
         return ExitCode::SUCCESS;
     }
@@ -478,7 +478,7 @@ fn main() -> ExitCode {
             if ctx.fmt != Format::Text {
                 emit(&ctx, &Json::obj().set("dir", dir.to_string_lossy().to_string()), &["dir"]);
             } else {
-                println!("Dossier agenda prêt : {}", dir.display());
+                println!("Agenda folder ready: {}", dir.display());
             }
             Ok(())
         }
@@ -508,15 +508,27 @@ fn main() -> ExitCode {
             if ctx.fmt != Format::Text {
                 emit(&ctx, &v, &["path", "source", "original"]);
             } else if v.as_arr().is_empty() {
-                println!("Aucun conflit.");
+                println!("No conflicts.");
             } else {
                 for c in v.as_arr() {
-                    println!("{}  ({}) → {}", c.get("path").str_or(""), c.get("source").str_or(""), c.get("original").str_or(""));
+                    println!(
+                        "{}  ({}) → {}",
+                        c.get("path").str_or(""),
+                        c.get("source").str_or(""),
+                        c.get("original").str_or("")
+                    );
                     for f in c.get("fields").as_arr() {
-                        println!("   {} : « {} » / « {} »", f.get("field").str_or(""), short(f.get("original")), short(f.get("conflict")));
+                        println!(
+                            "   {}: \"{}\" / \"{}\"",
+                            f.get("field").str_or(""),
+                            short(f.get("original")),
+                            short(f.get("conflict"))
+                        );
                     }
                 }
-                println!("Résolution : agenda call conflict_resolve '{{\"path\":\"…\",\"keep\":\"original\"}}' (ou dans l'application)");
+                println!(
+                    "Resolve: agenda call conflict_resolve '{{\"path\":\"…\",\"keep\":\"original\"}}' (or in the app)"
+                );
             }
         }),
         "add" => add(&ctx, &rest.join(" "), args.get("folder"), args.has("dry-run")),
@@ -529,9 +541,9 @@ fn main() -> ExitCode {
                         v.insert("id", id.as_str());
                         emit(&ctx, &project_mutation(&ctx, v), &["id", "repeated"]);
                     } else if v.get("repeated").as_bool() == Some(true) {
-                        println!("✓ {id} : reportée à l'échéance suivante");
+                        println!("✓ {id}: advanced to next occurrence");
                     } else {
-                        println!("✓ {id} : {}", if cmd == "done" { "terminée" } else { "rouverte" });
+                        println!("✓ {id}: {}", if cmd == "done" { "done" } else { "reopened" });
                     }
                 })
         }),
@@ -545,9 +557,9 @@ fn main() -> ExitCode {
                     v.insert("id", id.as_str());
                     emit(&ctx, &project_mutation(&ctx, v), &["id", "dry_run", "action"]);
                 } else if args.has("dry-run") {
-                    println!("(dry-run) 🗑 {id} serait déplacé dans .trash/");
+                    println!("(dry-run) 🗑 {id} would be moved to .trash/");
                 } else {
-                    println!("🗑 {id} déplacé dans .trash/ (agenda undo pour annuler)");
+                    println!("🗑 {id} moved to .trash/ (`agenda undo` to restore)");
                 }
             })
         }),
@@ -564,7 +576,9 @@ fn main() -> ExitCode {
         "export" => call(&ctx, "ics_export", &Json::obj()).map_err(CliErr::from).and_then(|v| {
             let text = v.as_str().unwrap_or("");
             match args.get("output") {
-                Some(f) => std::fs::write(f, text).map_err(|e| CliErr::new(format!("{f} : {e}"))).map(|_| eprintln!("Exporté vers {f}")),
+                Some(f) => std::fs::write(f, text)
+                    .map_err(|e| CliErr::new(format!("{f} : {e}")))
+                    .map(|_| eprintln!("Exporté vers {f}")),
                 None => {
                     print!("{text}");
                     Ok(())
@@ -765,7 +779,7 @@ fn short(v: &Json) -> String {
 fn resolve(ctx: &Ctx, q: &str, kind: Option<&str>) -> Result<String, CliErr> {
     let q = q.trim();
     if q.is_empty() {
-        return Err(CliErr::new("identifiant manquant"));
+        return Err(CliErr::new("missing identifier"));
     }
     if call(ctx, "get", &Json::obj().set("id", q).set("fields", vec!["id"])).is_ok() {
         return Ok(q.to_string());
@@ -777,11 +791,10 @@ fn resolve(ctx: &Ctx, q: &str, kind: Option<&str>) -> Result<String, CliErr> {
         .filter(|h| kind.map(|k| h.get("kind").as_str() == Some(k)).unwrap_or(true))
         .filter(|h| !h.get("id").str_or("").starts_with("sub:"))
         .collect();
-    // une tâche ouverte l'emporte sur les tâches terminées
     let open: Vec<&&Json> =
         hits.iter().filter(|h| !matches!(h.get("status").as_str(), Some("done" | "cancelled"))).collect();
     match (hits.len(), open.len()) {
-        (0, _) => Err(CliErr::new(format!("rien ne correspond à « {q} »"))),
+        (0, _) => Err(CliErr::new(format!("no match for \"{q}\""))),
         (1, _) => Ok(hits[0].get("id").str_or("").to_string()),
         (_, 1) => Ok(open[0].get("id").str_or("").to_string()),
         _ => {
@@ -791,7 +804,7 @@ fn resolve(ctx: &Ctx, q: &str, kind: Option<&str>) -> Result<String, CliErr> {
                 .map(|h| (h.get("id").str_or("").to_string(), h.get("title").str_or("").to_string()))
                 .collect();
             let list: Vec<String> = cands.iter().map(|(id, t)| format!("  {id}  ({t})")).collect();
-            Err(CliErr { msg: format!("« {q} » est ambigu :\n{}", list.join("\n")), candidates: cands })
+            Err(CliErr { msg: format!("\"{q}\" is ambiguous:\n{}", list.join("\n")), candidates: cands })
         }
     }
 }
@@ -841,7 +854,7 @@ fn list(ctx: &Ctx, args: &Args, default_days: i64) -> Result<(), CliErr> {
     let evs = v.get("events").as_arr();
     let tasks = v.get("tasks").as_arr();
     if evs.is_empty() && tasks.is_empty() {
-        println!("Rien de prévu.");
+        println!("Nothing scheduled.");
     }
     let mut cur = String::new();
     for e in evs {
@@ -852,7 +865,7 @@ fn list(ctx: &Ctx, args: &Args, default_days: i64) -> Result<(), CliErr> {
             println!("\n{}", day_header(day));
         }
         let t = if e.get("all_day").as_bool() == Some(true) {
-            "journée    ".to_string()
+            "all-day    ".to_string()
         } else {
             let end = e.get("end").str_or("");
             format!("{}–{}", &start[11..16.min(start.len())], &end[11.min(end.len())..16.min(end.len())])
@@ -867,7 +880,7 @@ fn list(ctx: &Ctx, args: &Args, default_days: i64) -> Result<(), CliErr> {
         println!("{line}");
     }
     if !tasks.is_empty() {
-        println!("\nTâches à échéance");
+        println!("\nTasks due");
         for t in tasks {
             print_task(t);
         }
@@ -888,8 +901,8 @@ fn print_task(t: &Json) {
         line.push_str(&format!("  ({d})"));
     }
     match t.get("priority").as_str() {
-        Some("high") => line.push_str("  !haute"),
-        Some("low") => line.push_str("  !basse"),
+        Some("high") => line.push_str("  !high"),
+        Some("low") => line.push_str("  !low"),
         _ => {}
     }
     println!("{line}   {}", t.get("id").str_or(""));
@@ -918,7 +931,7 @@ fn tasks(ctx: &Ctx, args: &Args) -> Result<(), CliErr> {
     if ctx.fmt != Format::Text {
         emit(ctx, &v, &["id", "status", "due", "priority", "title"]);
     } else if v.as_arr().is_empty() {
-        println!("Aucune tâche ouverte.");
+        println!("No open tasks.");
     } else {
         for t in v.as_arr() {
             print_task(t);
@@ -939,9 +952,9 @@ fn folders(ctx: &Ctx) -> Result<(), CliErr> {
             let count = f.get("count").as_i64().unwrap_or(0);
             let open = f.get("open_tasks").as_i64().unwrap_or(0);
             if open > 0 {
-                println!("  {path:<32}  {count} élément(s), {open} tâche(s) ouverte(s)");
+                println!("  {path:<32}  {count} item(s), {open} open task(s)");
             } else {
-                println!("  {path:<32}  {count} élément(s)");
+                println!("  {path:<32}  {count} item(s)");
             }
         }
     }
@@ -955,12 +968,12 @@ fn calendars(ctx: &Ctx) -> Result<(), CliErr> {
     if ctx.fmt != Format::Text {
         emit(ctx, &v, &["name", "title", "count", "readonly"]);
     } else if v.as_arr().is_empty() {
-        println!("Aucun calendrier.");
+        println!("No calendars.");
     } else {
         for c in v.as_arr() {
-            let ro = if c.get("readonly").as_bool() == Some(true) { " (abonnement)" } else { "" };
+            let ro = if c.get("readonly").as_bool() == Some(true) { " (subscription)" } else { "" };
             println!(
-                "  {:<16}  {}  ({} élément(s)){}",
+                "  {:<16}  {}  ({} item(s)){}",
                 c.get("name").str_or(""),
                 c.get("title").str_or(""),
                 c.get("count").as_i64().unwrap_or(0),
@@ -1038,7 +1051,7 @@ fn query(ctx: &Ctx, args: &Args, text: &str) -> Result<(), CliErr> {
     if !wheres.is_empty() {
         let mut w = Json::obj();
         for pair in wheres {
-            let (k, v) = pair.split_once('=').ok_or_else(|| format!("--where attend CHAMP=VALEUR : {pair}"))?;
+            let (k, v) = pair.split_once('=').ok_or_else(|| format!("--where expects KEY=VALUE: {pair}"))?;
             if v.is_empty() {
                 w.insert(k, Json::Null);
             } else {
@@ -1057,16 +1070,16 @@ fn query(ctx: &Ctx, args: &Args, text: &str) -> Result<(), CliErr> {
         emit(ctx, &v, &["kind", "id", "start", "due", "status", "title"]);
     } else if args.get("group-by").is_some() {
         if v.as_arr().is_empty() {
-            println!("Aucun résultat.");
+            println!("No results.");
         } else {
             for row in v.as_arr() {
-                let k = row.get("key").str_or("(vide)");
-                let k = if k.is_empty() { "(vide)" } else { k };
+                let k = row.get("key").str_or("(empty)");
+                let k = if k.is_empty() { "(empty)" } else { k };
                 println!("  {k:<24}  {}", row.get("count").as_i64().unwrap_or(0));
             }
         }
     } else if v.as_arr().is_empty() {
-        println!("Aucun résultat.");
+        println!("No results.");
     } else {
         for item in v.as_arr() {
             if item.get("kind").as_str() == Some("task") {
@@ -1107,7 +1120,7 @@ fn refile(ctx: &Ctx, q: &str, args: &Args) -> Result<(), CliErr> {
         let new_id = v.get("id").str_or("");
         let refs = v.get("updated_refs").as_i64().unwrap_or(0);
         if refs > 0 {
-            println!("✓ {id} → {new_id} ({refs} référence(s) mise(s) à jour)");
+            println!("✓ {id} → {new_id} ({refs} reference(s) updated)");
         } else {
             println!("✓ {id} → {new_id}");
         }
@@ -1131,10 +1144,10 @@ fn search(ctx: &Ctx, args: &Args, q: &str) -> Result<(), CliErr> {
     if ctx.fmt != Format::Text {
         emit(ctx, &v, &["kind", "when", "title", "id"]);
     } else if v.as_arr().is_empty() {
-        println!("Aucun résultat.");
+        println!("No results.");
     } else {
         for h in v.as_arr() {
-            let kind = if h.get("kind").as_str() == Some("task") { "tâche" } else { "évén." };
+            let kind = if h.get("kind").as_str() == Some("task") { "task " } else { "event" };
             println!(
                 "  {kind}  {:<16}  {}   {}",
                 h.get("when").str_or(""),
@@ -1201,14 +1214,14 @@ fn free(ctx: &Ctx, args: &Args) -> Result<(), CliErr> {
         println!("  {}–{}  ({}h{:02})", &a[11..16], &b[11..16], m / 60, m % 60);
     }
     if v.as_arr().is_empty() {
-        println!("Aucun créneau libre.");
+        println!("No free slots.");
     }
     Ok(())
 }
 
 fn add(ctx: &Ctx, text: &str, folder: Option<&str>, dry: bool) -> Result<(), CliErr> {
     if text.trim().is_empty() {
-        return Err(CliErr::new("texte manquant : agenda add \"Dentiste vendredi 14h-15h\""));
+        return Err(CliErr::new("missing text: agenda add \"Dentist Friday 2pm-3pm\""));
     }
     let preview = call(ctx, "parse", &Json::obj().set("text", text))?;
     if dry {
@@ -1256,11 +1269,11 @@ fn set(ctx: &Ctx, rest: &[String], dry: bool) -> Result<(), CliErr> {
     if ctx.fmt != Format::Text {
         emit(ctx, &project_mutation(ctx, v), &["id", "rev", "dry_run"]);
     } else if dry {
-        println!("(dry-run) {id} serait modifié : {}", v.get("fields").to_compact());
+        println!("(dry-run) {id} would be updated: {}", v.get("fields").to_compact());
     } else {
-        println!("✓ {id} modifié");
+        println!("✓ updated {id}");
         for c in v.get("conflicts").as_arr() {
-            println!("  ⚠ conflit sur « {} » : la version externe est conservée", c.str_or(""));
+            println!("  ⚠ conflict on \"{}\": external version kept", c.str_or(""));
         }
     }
     Ok(())
@@ -1270,7 +1283,7 @@ fn batch(ctx: &Ctx, rest: &[String], args: &Args) -> Result<(), CliErr> {
     let raw = match rest.first().map(String::as_str) {
         None | Some("-") => {
             let mut s = String::new();
-            std::io::stdin().read_to_string(&mut s).map_err(|e| CliErr::new(format!("stdin : {e}")))?;
+            std::io::stdin().read_to_string(&mut s).map_err(|e| CliErr::new(format!("stdin: {e}")))?;
             s
         }
         Some(_) => rest.join(" "),
@@ -1279,7 +1292,7 @@ fn batch(ctx: &Ctx, rest: &[String], args: &Args) -> Result<(), CliErr> {
     let mut p = match parsed {
         Json::Arr(ops) => Json::obj().set("ops", ops),
         Json::Obj(_) if parsed.has("ops") => parsed,
-        _ => return Err(CliErr::new("batch attend un tableau JSON [...] ou {\"ops\":[...]}")),
+        _ => return Err(CliErr::new("batch expects a JSON array [...] or {\"ops\":[...]}")),
     };
     if let Some(l) = args.get("label") {
         p.insert("label", l);
@@ -1291,10 +1304,10 @@ fn batch(ctx: &Ctx, rest: &[String], args: &Args) -> Result<(), CliErr> {
     if ctx.fmt != Format::Text {
         emit(ctx, &project_mutation(ctx, v), &["count", "undo", "dry_run"]);
     } else if args.has("dry-run") {
-        println!("(dry-run) lot valide : {} opération(s)", v.get("count").as_i64().unwrap_or(0));
+        println!("(dry-run) valid batch: {} operation(s)", v.get("count").as_i64().unwrap_or(0));
     } else {
         println!(
-            "✓ {} opération(s) exécutée(s) (undo : {})",
+            "✓ {} operation(s) executed (undo: {})",
             v.get("count").as_i64().unwrap_or(0),
             v.get("undo").str_or("")
         );
@@ -1308,8 +1321,8 @@ fn batch(ctx: &Ctx, rest: &[String], args: &Args) -> Result<(), CliErr> {
 }
 
 fn import(ctx: &Ctx, rest: &[String], calendar: Option<&str>) -> Result<(), CliErr> {
-    let f = rest.first().ok_or("fichier .ics manquant")?;
-    let text = std::fs::read_to_string(f).map_err(|e| format!("{f} : {e}"))?;
+    let f = rest.first().ok_or("missing .ics file")?;
+    let text = std::fs::read_to_string(f).map_err(|e| format!("{f}: {e}"))?;
     let mut p = Json::obj().set("text", text);
     if let Some(c) = calendar {
         p.insert("calendar", c);
@@ -1319,7 +1332,7 @@ fn import(ctx: &Ctx, rest: &[String], calendar: Option<&str>) -> Result<(), CliE
         emit(ctx, &v, &["created", "skipped"]);
     } else {
         println!(
-            "{} élément(s) importé(s), {} déjà présent(s).",
+            "{} item(s) imported, {} already present.",
             v.get("created").as_i64().unwrap_or(0),
             v.get("skipped").as_i64().unwrap_or(0)
         );
@@ -1333,10 +1346,10 @@ fn import(ctx: &Ctx, rest: &[String], calendar: Option<&str>) -> Result<(), CliE
 fn sub(ctx: &Ctx, rest: &[String]) -> Result<(), CliErr> {
     match rest.first().map(String::as_str) {
         Some("add") => {
-            let name = rest.get(1).ok_or("nom manquant")?;
-            let url = rest.get(2).ok_or("URL manquante")?;
+            let name = rest.get(1).ok_or("missing name")?;
+            let url = rest.get(2).ok_or("missing URL")?;
             if !(url.starts_with("https://") || url.starts_with("http://") || url.starts_with("webcal://")) {
-                return Err(CliErr::new("l'URL doit commencer par https://, http:// ou webcal://"));
+                return Err(CliErr::new("URL must start with https://, http://, or webcal://"));
             }
             call(
                 ctx,
@@ -1345,11 +1358,11 @@ fn sub(ctx: &Ctx, rest: &[String]) -> Result<(), CliErr> {
                     .set("name", name.as_str())
                     .set("fields", Json::obj().set("title", name.as_str()).set("url", url.as_str())),
             )?;
-            println!("Abonnement « {name} » ajouté. Téléchargement…");
+            println!("Subscription \"{name}\" added. Fetching…");
             sub_update(ctx)
         }
         Some("update") | None => sub_update(ctx),
-        Some(o) => Err(CliErr::new(format!("sous-commande inconnue : sub {o}"))),
+        Some(o) => Err(CliErr::new(format!("unknown subcommand: sub {o}"))),
     }
 }
 
@@ -1360,26 +1373,24 @@ fn sub_update(ctx: &Ctx) -> Result<(), CliErr> {
     } else {
         for x in r.as_arr() {
             match x.get("error").as_str() {
-                Some(e) => println!("  ✗ {} : {e}", x.get("name").str_or("")),
-                None => println!(
-                    "  ✓ {} : {} événement(s)",
-                    x.get("name").str_or(""),
-                    x.get("events").as_i64().unwrap_or(0)
-                ),
+                Some(e) => println!("  ✗ {}: {e}", x.get("name").str_or("")),
+                None => {
+                    println!("  ✓ {}: {} event(s)", x.get("name").str_or(""), x.get("events").as_i64().unwrap_or(0))
+                }
             }
         }
         if r.as_arr().is_empty() {
-            println!("Aucun abonnement (agenda sub add NOM URL).");
+            println!("No subscriptions (agenda sub add NAME URL).");
         }
     }
     Ok(())
 }
 
-/// Instant lisible d'une valeur de fichier.
+/// Human-readable timestamp from a file value.
 pub fn when_label(s: &str) -> String {
     match When::parse(s) {
         Some(When::Date(d)) => human_date(d),
-        Some(When::Local(dt)) => format!("{} à {}", human_date(dt.date), dt.hm()),
+        Some(When::Local(dt)) => format!("{} at {}", human_date(dt.date), dt.hm()),
         _ => s.to_string(),
     }
 }

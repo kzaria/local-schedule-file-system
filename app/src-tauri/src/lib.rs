@@ -58,7 +58,7 @@ fn open(h: &Host, path: &str, create: bool) -> String {
                 if let Some(d) = c.parent() {
                     let _ = std::fs::create_dir_all(d);
                 }
-                let _ = std::fs::write(&c, format!("# écrit par l'application Agenda (utilisé par « agenda remind »)\ndir={path}\n"));
+                let _ = std::fs::write(&c, format!("# written by Agenda app (shared with `agenda` CLI)\ndir={path}\n"));
             }
         }
     }
@@ -67,7 +67,7 @@ fn open(h: &Host, path: &str, create: bool) -> String {
 
 fn download(url: &str) -> Result<String, String> {
     if !(url.starts_with("https://") || url.starts_with("http://")) {
-        return Err("seuls http:// et https:// sont acceptés".into());
+        return Err("only http:// and https:// URLs are supported".into());
     }
     #[cfg(mobile)]
     {
@@ -83,11 +83,11 @@ fn download(url: &str) -> Result<String, String> {
             .args(["-fsSL", "--max-time", "60", "--max-filesize", "33554432", "--proto", "=http,https", "--proto-redir", "=http,https", "--"])
             .arg(url)
             .output()
-            .map_err(|e| format!("curl introuvable : {e}"))?;
+            .map_err(|e| format!("curl not found: {e}"))?;
         if !out.status.success() {
             return Err(String::from_utf8_lossy(&out.stderr).trim().to_string());
         }
-        String::from_utf8(out.stdout).map_err(|_| "contenu non UTF-8".into())
+        String::from_utf8(out.stdout).map_err(|_| "non-UTF-8 content".into())
     }
 }
 
@@ -115,14 +115,14 @@ fn host_call(app: &tauri::AppHandle, h: &Host, method: &str, params: &str) -> St
             .set("dir", saved_dir(h))),
         "open" => match p.get("path").as_str() {
             Some(path) if !path.trim().is_empty() => open(h, path.trim(), p.get("create").as_bool().unwrap_or(false)),
-            _ => err("chemin manquant"),
+            _ => err("missing path"),
         },
         "sub_update" => ok(sub_update(h)),
         "pick_folder" => {
             #[cfg(desktop)]
             {
                 use tauri_plugin_dialog::DialogExt;
-                match app.dialog().file().set_title("Dossier de l'agenda").blocking_pick_folder() {
+                match app.dialog().file().set_title("Agenda folder").blocking_pick_folder() {
                     Some(f) => match f.into_path() {
                         Ok(p) => ok(Json::from(p.to_string_lossy().to_string())),
                         Err(e) => err(&e.to_string()),
@@ -133,7 +133,7 @@ fn host_call(app: &tauri::AppHandle, h: &Host, method: &str, params: &str) -> St
             #[cfg(mobile)]
             {
                 let _ = app;
-                err("indiquez le chemin du dossier")
+                err("enter the folder path")
             }
         }
         "save_file" => {

@@ -294,7 +294,7 @@ impl Server {
                         .to_compact(),
                     "open" => Json::obj()
                         .set("ok", false)
-                        .set("error", "le dossier est fixé au lancement de « agenda serve »")
+                        .set("error", "folder is fixed when starting `agenda serve`")
                         .to_compact(),
                     m => self.ctx.api.call(m, &body),
                 };
@@ -321,10 +321,10 @@ impl Server {
                             respond(s, 200, content_type(p), data, &extra, ka)
                         }
                     }
-                    None => json_err(s, 404, "introuvable", ka),
+                    None => json_err(s, 404, "not found", ka),
                 }
             }
-            _ => json_err(s, 405, "méthode non autorisée", ka),
+            _ => json_err(s, 405, "method not allowed", ka),
         };
         ok && ka
     }
@@ -365,20 +365,20 @@ fn ct_eq(a: &[u8], b: &[u8]) -> bool {
 
 pub fn run(ctx: Ctx, addr: &str, token: Option<String>) -> Result<(), String> {
     let token = token.or_else(|| std::env::var("AGENDA_TOKEN").ok()).filter(|t| !t.is_empty());
-    let listener = TcpListener::bind(addr).map_err(|e| format!("écoute sur {addr} impossible : {e}"))?;
+    let listener = TcpListener::bind(addr).map_err(|e| format!("cannot bind to {addr}: {e}"))?;
     let local = listener.local_addr().map_err(|e| e.to_string())?;
     let local_only = local.ip().is_loopback();
     if !local_only && token.is_none() {
         eprintln!(
-            "⚠ agenda serve écoute sur {local} sans jeton : toute personne du réseau peut lire et modifier l'agenda."
+            "⚠ agenda serve is listening on {local} without a token: anyone on the network can read and modify the agenda."
         );
     }
     eprintln!(
-        "Agenda : http://{local}/  (dossier {}){}",
+        "Agenda: http://{local}/  (folder {}){}",
         ctx.dir.display(),
-        if token.is_some() { " — jeton requis" } else { "" }
+        if token.is_some() { " — token required" } else { "" }
     );
-    eprintln!("Flux iCalendar : http://{local}/agenda.ics{}", if token.is_some() { "?token=…" } else { "" });
+    eprintln!("iCalendar feed: http://{local}/agenda.ics{}", if token.is_some() { "?token=…" } else { "" });
     let server = Arc::new(Server { ctx, token, local_only, port: local.port() });
     // abonnements : mise à jour au démarrage puis toutes les 6 heures
     {

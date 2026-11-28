@@ -381,19 +381,24 @@ impl RRule {
         self.count.is_none() && self.until.is_none()
     }
 
-    /// Description courte en français : « chaque semaine le mardi ».
+    /// Short English description: "every week on Tuesday".
     pub fn describe(&self) -> String {
+        let ord_en = |n: i32| match n {
+            1 => "1st".to_string(),
+            2 => "2nd".to_string(),
+            3 => "3rd".to_string(),
+            n => format!("{n}th"),
+        };
         let days: Vec<String> = self
             .byday
             .iter()
             .map(|(o, d)| {
-                let name = crate::date::WEEKDAYS_FR[*d as usize];
+                let name = crate::date::WEEKDAYS_EN[*d as usize];
                 match o {
                     0 => name.to_string(),
-                    1 => format!("1er {name}"),
-                    -1 => format!("dernier {name}"),
-                    n if *n > 0 => format!("{n}e {name}"),
-                    n => format!("{}e {name} avant la fin", -n),
+                    -1 => format!("last {name}"),
+                    n if *n > 0 => format!("{} {name}", ord_en(*n)),
+                    n => format!("{} last {name}", ord_en(-n)),
                 }
             })
             .collect();
@@ -401,33 +406,33 @@ impl RRule {
             if self.interval == 1 {
                 one.to_string()
             } else {
-                format!("toutes les {} {many}", self.interval)
+                format!("every {} {many}", self.interval)
             }
         };
         let mut s = match self.freq {
             Freq::Daily => {
                 if self.byday.len() == 5 && self.byday.iter().all(|(_, d)| *d < 5) {
-                    "chaque jour de semaine".into()
+                    "every weekday".into()
                 } else if self.interval == 1 {
-                    "chaque jour".into()
+                    "every day".into()
                 } else {
-                    format!("tous les {} jours", self.interval)
+                    format!("every {} days", self.interval)
                 }
             }
-            Freq::Weekly => every("chaque semaine", "semaines"),
-            Freq::Monthly => every("chaque mois", "mois"),
-            Freq::Yearly => every("chaque année", "années"),
+            Freq::Weekly => every("every week", "weeks"),
+            Freq::Monthly => every("every month", "months"),
+            Freq::Yearly => every("every year", "years"),
         };
-        if !(days.is_empty() || self.freq == Freq::Daily && s.contains("semaine")) {
-            s.push_str(&format!(" le {}", days.join(", ")));
+        if !(days.is_empty() || self.freq == Freq::Daily && s.contains("weekday")) {
+            s.push_str(&format!(" on {}", days.join(", ")));
         }
         if !self.bymonthday.is_empty() {
             let d: Vec<String> =
-                self.bymonthday.iter().map(|d| if *d == -1 { "dernier jour".into() } else { d.to_string() }).collect();
-            s.push_str(&format!(" le {}", d.join(", ")));
+                self.bymonthday.iter().map(|d| if *d == -1 { "last day".into() } else { ord_en(*d) }).collect();
+            s.push_str(&format!(" on the {}", d.join(", ")));
         }
         if let Some(c) = self.count {
-            s.push_str(&format!(", {c} fois"));
+            s.push_str(&format!(", {c} times"));
         }
         if let Some(u) = self.until {
             let d = match u {
@@ -435,7 +440,7 @@ impl RRule {
                 When::Local(dt) => dt.date,
                 When::Utc(t) => DateTime::from_secs(t).date,
             };
-            s.push_str(&format!(", jusqu'au {}", crate::date::human_date(d)));
+            s.push_str(&format!(", until {}", crate::date::human_date(d)));
         }
         s
     }
@@ -563,7 +568,7 @@ mod tests {
         assert_eq!(RRule::parse(&r.to_rule_string()).unwrap(), r);
         assert!(RRule::parse("FREQ=HOURLY").is_err());
         assert!(RRule::parse("BYDAY=MO").is_err());
-        assert_eq!(RRule::parse("FREQ=WEEKLY;BYDAY=TU").unwrap().describe(), "chaque semaine le mardi");
-        assert_eq!(RRule::parse("FREQ=DAILY;BYDAY=MO,TU,WE,TH,FR").unwrap().describe(), "chaque jour de semaine");
+        assert_eq!(RRule::parse("FREQ=WEEKLY;BYDAY=TU").unwrap().describe(), "every week on Tuesday");
+        assert_eq!(RRule::parse("FREQ=DAILY;BYDAY=MO,TU,WE,TH,FR").unwrap().describe(), "every weekday");
     }
 }

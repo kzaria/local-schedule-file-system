@@ -477,6 +477,7 @@ pub fn parse_relative_date(s: &str, today: Date) -> Option<Date> {
 }
 
 pub const WEEKDAYS_FR: [&str; 7] = ["lundi", "mardi", "mercredi", "jeudi", "vendredi", "samedi", "dimanche"];
+pub const WEEKDAYS_EN: [&str; 7] = ["Monday", "Tuesday", "Wednesday", "Thursday", "Friday", "Saturday", "Sunday"];
 pub const MONTHS_FR: [&str; 12] = [
     "janvier",
     "février",
@@ -491,10 +492,24 @@ pub const MONTHS_FR: [&str; 12] = [
     "novembre",
     "décembre",
 ];
+pub const MONTHS_EN: [&str; 12] = [
+    "January",
+    "February",
+    "March",
+    "April",
+    "May",
+    "June",
+    "July",
+    "August",
+    "September",
+    "October",
+    "November",
+    "December",
+];
 
-/// « vendredi 2 octobre »
+/// "Friday, October 2"
 pub fn human_date(d: Date) -> String {
-    format!("{} {} {}", WEEKDAYS_FR[d.weekday() as usize], d.d, MONTHS_FR[d.m as usize - 1])
+    format!("{}, {} {}", WEEKDAYS_EN[d.weekday() as usize], MONTHS_EN[d.m as usize - 1], d.d)
 }
 
 #[cfg(test)]

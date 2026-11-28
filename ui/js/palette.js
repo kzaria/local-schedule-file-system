@@ -6,21 +6,21 @@ const fold = (s) => s.normalize('NFD').replace(/[̀-ͯ]/g, '').toLowerCase();
 
 function commands(app) {
   const c = [
-    ['today', "Aller à aujourd'hui", 'T', () => app.today()],
-    ['list', 'Vue Planning', 'P', () => app.setView('agenda')],
-    ['days3', 'Vue 3 jours', '3', () => app.setView('days3')],
-    ['week7', 'Vue Semaine', 'S', () => app.setView('week')],
-    ['month', 'Vue Mois', 'M', () => app.setView('month')],
-    ['tasks', 'Vue Tâches', 'X', () => app.setView('tasks')],
-    ['moon', 'Basculer thème clair / sombre', '', () => app.toggleTheme()],
-    ['undo', 'Annuler la dernière action', 'Ctrl Z', () => app.undo()],
-    ['undo', 'Rétablir', 'Ctrl ⇧ Z', () => app.redo()],
-    ['alert', 'Résoudre les conflits', '', () => openConflicts(app)],
-    ['refresh', 'Actualiser les abonnements', '', () => updateSubscriptions(app)],
-    ['upload', 'Importer un fichier .ics', '', () => importIcs(app)],
-    ['download', 'Exporter en .ics', '', () => exportIcs(app)],
-    ['gear', 'Réglages', '', () => openSettings(app)],
-    ['sparkle', 'Raccourcis clavier et syntaxe', '?', () => showShortcuts(app)],
+    ['today', 'Go to today', 'T', () => app.today()],
+    ['list', 'Schedule view', 'P', () => app.setView('agenda')],
+    ['days3', '3-day view', '3', () => app.setView('days3')],
+    ['week7', 'Week view', 'W', () => app.setView('week')],
+    ['month', 'Month view', 'M', () => app.setView('month')],
+    ['tasks', 'Tasks view', 'X', () => app.setView('tasks')],
+    ['moon', 'Toggle light / dark theme', '', () => app.toggleTheme()],
+    ['undo', 'Undo last action', 'Ctrl Z', () => app.undo()],
+    ['undo', 'Redo', 'Ctrl ⇧ Z', () => app.redo()],
+    ['alert', 'Resolve conflicts', '', () => openConflicts(app)],
+    ['refresh', 'Refresh subscriptions', '', () => updateSubscriptions(app)],
+    ['upload', 'Import .ics file', '', () => importIcs(app)],
+    ['download', 'Export .ics', '', () => exportIcs(app)],
+    ['gear', 'Settings', '', () => openSettings(app)],
+    ['sparkle', 'Keyboard shortcuts & syntax', '?', () => showShortcuts(app)],
   ];
   return c.map(([ic, label, key, run]) => ({ type: 'cmd', ic, label, key, run }));
 }
@@ -28,11 +28,11 @@ function commands(app) {
 export function openPalette(app, mode = 'search', initial = '') {
   const layer = $('#layer');
   if (layer.querySelector('.palette')) return;
-  const placeholder = mode === 'create' ? 'Nouveau… « Dentiste vendredi 14h-15h @Cabinet #santé »' : 'Rechercher, créer (« Rapport demain !haute ») ou > commande';
-  const el = h(`<div class="overlay" role="dialog" aria-modal="true" aria-label="Palette">
-    <div class="palette"><div class="palette-input">${icon(mode === 'create' ? 'plus' : 'search')}<input placeholder="${esc(placeholder)}" autocomplete="off" spellcheck="false" aria-label="Texte"><span class="kbd">Échap</span></div>
+  const placeholder = mode === 'create' ? 'New… "Dentist Friday 2pm-3pm @Clinic #health"' : 'Search, create ("Report tomorrow !high") or > command';
+  const el = h(`<div class="overlay" role="dialog" aria-modal="true" aria-label="Command palette">
+    <div class="palette"><div class="palette-input">${icon(mode === 'create' ? 'plus' : 'search')}<input placeholder="${esc(placeholder)}" autocomplete="off" spellcheck="false" aria-label="Text"><span class="kbd">Esc</span></div>
     <div class="palette-list" role="listbox"></div>
-    <div class="palette-foot"><span><b>Entrée</b> valider</span><span><b>Tab</b> événement ⇄ tâche</span><span><b>⇧ Entrée</b> créer et détailler</span><span><b>&gt;</b> commandes</span></div></div></div>`);
+    <div class="palette-foot"><span><b>Enter</b> confirm</span><span><b>Tab</b> event ⇄ task</span><span><b>⇧ Enter</b> create &amp; edit</span><span><b>&gt;</b> commands</span></div></div></div>`);
   const input = $('input', el);
   const list = $('.palette-list', el);
   let items = [];
@@ -50,7 +50,7 @@ export function openPalette(app, mode = 'search', initial = '') {
     let html = '';
     let lastType = '';
     items.forEach((it, i) => {
-      const sect = { create: 'Créer', item: 'Résultats', cmd: 'Commandes' }[it.type];
+      const sect = { create: 'Create', item: 'Results', cmd: 'Commands' }[it.type];
       if (sect !== lastType) {
         html += `<div class="sect">${sect}</div>`;
         lastType = sect;
@@ -60,18 +60,18 @@ export function openPalette(app, mode = 'search', initial = '') {
         const f = it.p.fields;
         const chips = [f.location && `@${esc(f.location)}`, ...(f.tags || []).map((t) => `#${esc(t)}`), f.calendar && `+${esc(f.calendar)}`].filter(Boolean).map((c) => `<span class="pill">${c}</span>`).join('');
         html += `<div class="opt create" ${selAttr}><span class="ico">${icon(it.kind === 'task' ? 'tasks' : 'month')}</span>
-          <span class="txt"><b>${esc(f.title || '(sans titre)')}</b><small>${esc(it.summary)}</small>${chips ? `<span class="preview-fields">${chips}</span>` : ''}</span>
-          <span class="kind">${it.kind === 'task' ? 'Tâche' : 'Événement'} ⇥</span></div>`;
+          <span class="txt"><b>${esc(f.title || '(untitled)')}</b><small>${esc(it.summary)}</small>${chips ? `<span class="preview-fields">${chips}</span>` : ''}</span>
+          <span class="kind">${it.kind === 'task' ? 'Task' : 'Event'} ⇥</span></div>`;
       } else if (it.type === 'item') {
         const r = it.r;
-        const when = r.when ? (r.when.length > 10 ? `${cap(fmtDay(dayOf(r.when)))} · ${timeOf(r.when)}` : cap(fmtDay(dayOf(r.when)))) : 'sans date';
+        const when = r.when ? (r.when.length > 10 ? `${cap(fmtDay(dayOf(r.when)))} · ${timeOf(r.when)}` : cap(fmtDay(dayOf(r.when)))) : 'no date';
         html += `<div class="opt" ${selAttr}><span class="ico">${icon(r.kind === 'task' ? 'tasks' : r.recurring ? 'repeat' : 'month')}</span>
-          <span class="txt"><b>${esc(r.title)}</b><small>${esc(when)}${r.status ? ' · ' + esc({ todo: 'à faire', doing: 'en cours', waiting: 'en attente', done: 'terminée', cancelled: 'annulée' }[r.status] || r.status) : ''}</small></span></div>`;
+          <span class="txt"><b>${esc(r.title)}</b><small>${esc(when)}${r.status ? ' · ' + esc({ todo: 'to do', doing: 'in progress', waiting: 'waiting', done: 'done', cancelled: 'cancelled' }[r.status] || r.status) : ''}</small></span></div>`;
       } else {
         html += `<div class="opt" ${selAttr}><span class="ico">${icon(it.ic)}</span><span class="txt"><b>${esc(it.label)}</b></span>${it.key ? `<span class="kbd">${esc(it.key)}</span>` : ''}</div>`;
       }
     });
-    if (!items.length) html = `<div class="empty">Tapez une phrase pour créer, un mot pour chercher.</div>`;
+    if (!items.length) html = `<div class="empty">Type a sentence to create, or a word to search.</div>`;
     list.innerHTML = html;
     list.querySelector('[aria-selected="true"]')?.scrollIntoView({ block: 'nearest' });
   };
@@ -111,8 +111,8 @@ export function openPalette(app, mode = 'search', initial = '') {
     if (kind === p.kind) return p.summary;
     const f = p.fields;
     return kind === 'task'
-      ? `Tâche${f.start || f.due ? ' · échéance ' + fmtDay(dayOf(f.start || f.due)) : ''}`
-      : `Événement · ${fmtDay(dayOf(f.due || new Date().toISOString().slice(0, 10)))} · toute la journée`;
+      ? `Task${f.start || f.due ? ' · due ' + fmtDay(dayOf(f.start || f.due)) : ''}`
+      : `Event · ${fmtDay(dayOf(f.due || new Date().toISOString().slice(0, 10)))} · all day`;
   };
 
   const run = async (i, detail = false) => {
@@ -122,7 +122,7 @@ export function openPalette(app, mode = 'search', initial = '') {
       close();
       try {
         const r = await app.act('add', { text: input.value.trim(), kind: it.kind }, false);
-        app.toast(`Créé : ${r.summary}`, { undo: true });
+        app.toast(`Created: ${r.summary}`, { undo: true });
         const d = it.p.fields.start || it.p.fields.due;
         if (d && app.state.view !== 'tasks' && it.kind === 'event') app.go(dayOf(d));
         if (detail) {

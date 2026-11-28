@@ -7,7 +7,9 @@
 //! Le résultat est un brouillon (clés du format de fichier) accompagné d'un résumé
 //! lisible, affiché en aperçu avant validation.
 
-use crate::date::{days_in_month, format_duration, human_date, parse_duration, Date, DateTime, DAY, MONTHS_FR};
+use crate::date::{
+    days_in_month, format_duration, human_date, parse_duration, Date, DateTime, DAY, MONTHS_EN, MONTHS_FR,
+};
 use crate::json::Json;
 use crate::rrule::{RRule, DAY_CODES};
 use crate::search::fold;
@@ -77,23 +79,51 @@ fn extract_url(raw: &str) -> Option<String> {
 }
 
 const WEEKDAYS: [&str; 7] = ["lundi", "mardi", "mercredi", "jeudi", "vendredi", "samedi", "dimanche"];
+const WEEKDAYS_EN_LOW: [&str; 7] = ["monday", "tuesday", "wednesday", "thursday", "friday", "saturday", "sunday"];
+const WEEKDAYS_EN_ABB: [&str; 7] = ["mon", "tue", "wed", "thu", "fri", "sat", "sun"];
 
 fn weekday_of(f: &str) -> Option<u32> {
-    let f = f.trim_end_matches(',');
+    let f = f.trim_end_matches([',', '.']);
     let base = f.strip_suffix('s').unwrap_or(f);
-    WEEKDAYS.iter().position(|w| *w == base).map(|i| i as u32)
+    if let Some(i) = WEEKDAYS.iter().position(|w| *w == base) {
+        return Some(i as u32);
+    }
+    if let Some(i) = WEEKDAYS_EN_LOW.iter().position(|w| *w == base) {
+        return Some(i as u32);
+    }
+    if let Some(i) = WEEKDAYS_EN_ABB.iter().position(|w| *w == base) {
+        return Some(i as u32);
+    }
+    match base {
+        "tues" => Some(1),
+        "thur" | "thurs" => Some(3),
+        _ => None,
+    }
+}
+
+fn is_singular_weekday(f: &str) -> bool {
+    let f = f.trim_end_matches([',', '.']);
+    WEEKDAYS.contains(&f)
+        || WEEKDAYS_EN_LOW.contains(&f)
+        || WEEKDAYS_EN_ABB.contains(&f)
+        || matches!(f, "tues" | "thur" | "thurs")
 }
 
 fn month_of(f: &str) -> Option<u32> {
     let f = f.trim_end_matches(['.', ',']);
-    let folded: Vec<String> = MONTHS_FR.iter().map(|m| fold(m)).collect();
-    if let Some(i) = folded.iter().position(|m| m == f) {
-        return Some(i as u32 + 1);
+    for months in [MONTHS_FR, MONTHS_EN] {
+        if let Some(i) = months.iter().position(|m| fold(m) == f) {
+            return Some(i as u32 + 1);
+        }
     }
-    let abbr = ["janv", "fevr", "mars", "avr", "mai", "juin", "juil", "aout", "sept", "oct", "nov", "dec"];
+    let abbr_fr = ["janv", "fevr", "mars", "avr", "mai", "juin", "juil", "aout", "sept", "oct", "nov", "dec"];
+    let abbr_en = ["jan", "feb", "mar", "apr", "may", "jun", "jul", "aug", "sep", "oct", "nov", "dec"];
     if f.len() >= 3 {
+        if let Some(i) = abbr_en.iter().position(|a| *a == f) {
+            return Some(i as u32 + 1);
+        }
         if let Some(i) =
-            abbr.iter().position(|a| *a == f || (a.starts_with(f) && f.len() >= 3 && f != "ma" && f != "ju"))
+            abbr_fr.iter().position(|a| *a == f || (a.starts_with(f) && f.len() >= 3 && f != "ma" && f != "ju"))
         {
             return Some(i as u32 + 1);
         }
@@ -102,51 +132,95 @@ fn month_of(f: &str) -> Option<u32> {
 }
 
 fn number(f: &str) -> Option<u32> {
-    if let Ok(n) = f.trim_end_matches(['e', ',']).trim_end_matches("er").parse::<u32>() {
+    let clean = f
+        .trim_end_matches([',', '.'])
+        .trim_end_matches("th")
+        .trim_end_matches("st")
+        .trim_end_matches("nd")
+        .trim_end_matches("rd")
+        .trim_end_matches("er")
+        .trim_end_matches('e');
+    if let Ok(n) = clean.parse::<u32>() {
         return Some(n);
     }
     let words = [
         ("un", 1),
         ("une", 1),
+        ("one", 1),
         ("premier", 1),
         ("premiere", 1),
+        ("first", 1),
         ("deux", 2),
+        ("two", 2),
         ("trois", 3),
+        ("three", 3),
         ("quatre", 4),
+        ("four", 4),
         ("cinq", 5),
+        ("five", 5),
         ("six", 6),
         ("sept", 7),
+        ("seven", 7),
         ("huit", 8),
+        ("eight", 8),
         ("neuf", 9),
+        ("nine", 9),
         ("dix", 10),
+        ("ten", 10),
         ("onze", 11),
+        ("eleven", 11),
         ("douze", 12),
+        ("twelve", 12),
         ("quinze", 15),
+        ("fifteen", 15),
         ("vingt", 20),
+        ("twenty", 20),
         ("trente", 30),
+        ("thirty", 30),
     ];
-    words.iter().find(|(w, _)| *w == f).map(|(_, n)| *n)
+    words.iter().find(|(w, _)| *w == f.trim_end_matches(',')).map(|(_, n)| *n)
 }
 
 fn ordinal(f: &str) -> Option<i32> {
-    Some(match f {
-        "premier" | "premiere" | "1er" | "1re" | "1ere" => 1,
-        "deuxieme" | "second" | "seconde" | "2e" | "2eme" => 2,
-        "troisieme" | "3e" | "3eme" => 3,
-        "quatrieme" | "4e" | "4eme" => 4,
-        "dernier" | "derniere" => -1,
-        "avant-dernier" | "avant-derniere" => -2,
+    Some(match f.trim_end_matches(',') {
+        "premier" | "premiere" | "1er" | "1re" | "1ere" | "first" | "1st" => 1,
+        "deuxieme" | "second" | "seconde" | "2e" | "2eme" | "2nd" => 2,
+        "troisieme" | "3e" | "3eme" | "third" | "3rd" => 3,
+        "quatrieme" | "4e" | "4eme" | "fourth" | "4th" => 4,
+        "dernier" | "derniere" | "last" => -1,
+        "avant-dernier" | "avant-derniere" | "second-to-last" => -2,
         _ => return None,
     })
 }
 
-/// `14h`, `14h30`, `14:30`, `9h`, `midi`, `minuit`.
+/// `14h`, `14h30`, `14:30`, `9h`, `2pm`, `2:30pm`, `9am`, `midi`/`noon`, `minuit`/`midnight`.
 fn time_of(f: &str) -> Option<u32> {
     let f = f.trim_end_matches([',', '.']);
     match f {
-        "midi" => return Some(12 * 3600),
-        "minuit" => return Some(0),
+        "midi" | "noon" => return Some(12 * 3600),
+        "minuit" | "midnight" => return Some(0),
         _ => {}
+    }
+    if let Some(rest) = f.strip_suffix("am").or_else(|| f.strip_suffix("pm")) {
+        let is_pm = f.ends_with("pm");
+        let (h_s, m_s) = rest.split_once(':').unwrap_or((rest, ""));
+        if h_s.is_empty() || h_s.len() > 2 || !h_s.bytes().all(|b| b.is_ascii_digit()) {
+            return None;
+        }
+        if !(m_s.is_empty() || (m_s.len() == 2 && m_s.bytes().all(|b| b.is_ascii_digit()))) {
+            return None;
+        }
+        let mut h: u32 = h_s.parse().ok()?;
+        let m: u32 = if m_s.is_empty() { 0 } else { m_s.parse().ok()? };
+        if h == 0 || h > 12 || m > 59 {
+            return None;
+        }
+        if is_pm && h != 12 {
+            h += 12;
+        } else if !is_pm && h == 12 {
+            h = 0;
+        }
+        return Some(h * 3600 + m * 60);
     }
     let (h, m) = if let Some((h, m)) = f.split_once('h') {
         let m = m.trim_end_matches("min").trim_end_matches("mn");
@@ -167,11 +241,21 @@ fn time_of(f: &str) -> Option<u32> {
     (h <= 23 && m <= 59).then_some(h * 3600 + m * 60)
 }
 
-/// `14h-15h`, `14h30-16h`, `9-11h`.
+/// `14h-15h`, `14h30-16h`, `9-11h`, `2pm-3pm`, `2-4pm`, `9-11am`.
 fn time_range(f: &str) -> Option<(u32, u32)> {
     let (a, b) = f.split_once(['-', '–', '—'])?;
     let end = time_of(b)?;
-    let start = time_of(a).or_else(|| a.parse::<u32>().ok().filter(|h| *h <= 23).map(|h| h * 3600))?;
+    let start = time_of(a).or_else(|| {
+        let h = a.parse::<u32>().ok().filter(|h| *h <= 23)?;
+        let b_clean = b.trim_end_matches([',', '.']);
+        if b_clean.ends_with("pm") && (1..=11).contains(&h) && (h + 12) * 3600 <= end {
+            Some((h + 12) * 3600)
+        } else if b_clean.ends_with("am") && h == 12 {
+            Some(0)
+        } else {
+            Some(h * 3600)
+        }
+    })?;
     Some((start, end))
 }
 
@@ -258,20 +342,35 @@ impl P<'_> {
         let f = self.f(i);
         let today = self.today;
         match f {
-            "aujourd'hui" | "aujourdhui" | "auj" | "ajd" => return Some((today, 1)),
-            "demain" => return Some((today.add_days(1), 1)),
+            "aujourd'hui" | "aujourdhui" | "auj" | "ajd" | "today" => return Some((today, 1)),
+            "demain" | "tomorrow" | "tom" => return Some((today.add_days(1), 1)),
             "apres-demain" => return Some((today.add_days(2), 1)),
-            "hier" => return Some((today.add_days(-1), 1)),
+            "hier" | "yesterday" => return Some((today.add_days(-1), 1)),
             _ => {}
         }
         if f == "apres" && self.f(i + 1) == "demain" {
             return Some((today.add_days(2), 2));
         }
+        if f == "day" && self.f(i + 1) == "after" && self.f(i + 2) == "tomorrow" {
+            return Some((today.add_days(2), 3));
+        }
+        if f == "next" {
+            if self.f(i + 1) == "week" {
+                return Some((next_weekday(today, 0, false), 2));
+            }
+            if let Some(wd) = weekday_of(self.f(i + 1)).filter(|_| is_singular_weekday(self.f(i + 1))) {
+                let d = next_weekday(today, wd, false);
+                return Some((
+                    if (d.days() - today.days()) < 7 && today.weekday() < wd { d.add_days(7) } else { d },
+                    2,
+                ));
+            }
+        }
         if let Some(d) = numeric_date(f, today) {
             return Some((d, 1));
         }
         if let Some(wd) = weekday_of(f) {
-            if WEEKDAYS.contains(&f.trim_end_matches(',')) {
+            if is_singular_weekday(f) {
                 if self.f(i + 1) == "prochain" {
                     let d = next_weekday(today, wd, false);
                     // « lundi prochain » : la semaine suivante si on est déjà dans la semaine
@@ -280,7 +379,7 @@ impl P<'_> {
                         2,
                     ));
                 }
-                // « lundi 12 octobre » : la date explicite prime
+                // « lundi 12 octobre » / "Monday Oct 12" : la date explicite prime
                 if let Some((d, n)) = self.day_month_at(i + 1) {
                     return Some((d, n + 1));
                 }
@@ -290,14 +389,14 @@ impl P<'_> {
         if let Some((d, n)) = self.day_month_at(i) {
             return Some((d, n));
         }
-        if f == "dans" {
-            let n = number(self.f(i + 1)).or((self.f(i + 1) == "une" || self.f(i + 1) == "un").then_some(1))?;
+        if f == "dans" || f == "in" {
+            let n = number(self.f(i + 1)).or(matches!(self.f(i + 1), "une" | "un" | "a" | "an").then_some(1))?;
             let unit = self.f(i + 2);
             let d = match unit.trim_end_matches('s') {
-                "jour" | "j" => today.add_days(n as i64),
-                "semaine" | "sem" => today.add_days(7 * n as i64),
-                "moi" | "mois" => today.add_months(n as i64),
-                "an" | "annee" => today.add_months(12 * n as i64),
+                "jour" | "j" | "day" | "d" => today.add_days(n as i64),
+                "semaine" | "sem" | "week" | "wk" => today.add_days(7 * n as i64),
+                "moi" | "mois" | "month" => today.add_months(n as i64),
+                "an" | "annee" | "year" => today.add_months(12 * n as i64),
                 _ => return None,
             };
             return Some((d, 3));
@@ -306,12 +405,17 @@ impl P<'_> {
             return Some((next_weekday(today, 0, false), 2));
         }
         if (f == "week-end" || f == "weekend" || f == "we")
-            && (i == 0 || matches!(self.t[i - 1].f.as_str(), "ce" | "le"))
+            && (i == 0 || matches!(self.t[i - 1].f.as_str(), "ce" | "le" | "this"))
         {
             return Some((next_weekday(today, 5, true), 1));
         }
-        if f == "fin" && self.f(i + 1) == "du" && self.f(i + 2) == "mois" {
+        if (f == "fin" && self.f(i + 1) == "du" && self.f(i + 2) == "mois")
+            || (f == "end" && self.f(i + 1) == "of" && self.f(i + 2) == "month")
+        {
             return Some((Date { y: today.y, m: today.m, d: days_in_month(today.y, today.m) }, 3));
+        }
+        if f == "end" && self.f(i + 1) == "of" && self.f(i + 2) == "the" && self.f(i + 3) == "month" {
+            return Some((Date { y: today.y, m: today.m, d: days_in_month(today.y, today.m) }, 4));
         }
         if f == "le" {
             if let Some(n) = number(self.f(i + 1)).filter(|n| (1..=31).contains(n)) {
@@ -329,19 +433,34 @@ impl P<'_> {
         None
     }
 
-    /// `12 octobre`, `1er oct 2027`.
+    /// `12 octobre`, `1er oct 2027`, `Oct 12`, `October 12, 2027`.
     fn day_month_at(&self, i: usize) -> Option<(Date, usize)> {
-        let d = number(self.f(i)).filter(|n| (1..=31).contains(n))?;
-        if time_of(self.f(i)).is_some() {
-            return None;
-        }
-        let m = month_of(self.f(i + 1))?;
-        if let Ok(y) = self.f(i + 2).parse::<i32>() {
-            if (1970..=2200).contains(&y) {
-                return Date::new(y, m, d).map(|x| (x, 3));
+        if let Some(d) = number(self.f(i)).filter(|n| (1..=31).contains(n)) {
+            if time_of(self.f(i)).is_none() {
+                if let Some(m) = month_of(self.f(i + 1)) {
+                    if let Ok(y) = self.f(i + 2).trim_end_matches(',').parse::<i32>() {
+                        if (1970..=2200).contains(&y) {
+                            return Date::new(y, m, d).map(|x| (x, 3));
+                        }
+                    }
+                    return future_day_month(self.today, d, m).map(|x| (x, 2));
+                }
             }
         }
-        future_day_month(self.today, d, m).map(|x| (x, 2))
+        // English month-first: "Oct 12", "October 12th 2027"
+        if let Some(m) = month_of(self.f(i)) {
+            if time_of(self.f(i + 1)).is_none() {
+                if let Some(d) = number(self.f(i + 1)).filter(|n| (1..=31).contains(n)) {
+                    if let Ok(y) = self.f(i + 2).trim_end_matches(',').parse::<i32>() {
+                        if (1970..=2200).contains(&y) {
+                            return Date::new(y, m, d).map(|x| (x, 3));
+                        }
+                    }
+                    return future_day_month(self.today, d, m).map(|x| (x, 2));
+                }
+            }
+        }
+        None
     }
 
     fn weekday_list(&self, mut i: usize) -> (Vec<u32>, usize) {
@@ -349,12 +468,10 @@ impl P<'_> {
         let mut days = Vec::new();
         loop {
             let f = self.f(i);
-            if let Some(wd) =
-                weekday_of(f).filter(|_| WEEKDAYS.iter().any(|w| f.trim_end_matches(',').trim_end_matches('s') == *w))
-            {
+            if let Some(wd) = weekday_of(f) {
                 days.push(wd);
                 i += 1;
-                if matches!(self.f(i), "et" | ",") {
+                if matches!(self.f(i), "et" | "and" | ",") {
                     i += 1;
                 }
                 continue;
@@ -364,8 +481,7 @@ impl P<'_> {
         if days.is_empty() {
             return (days, 0);
         }
-        // ne pas consommer un « et » final
-        if matches!(self.f(i - 1), "et" | ",") {
+        if matches!(self.f(i - 1), "et" | "and" | ",") {
             i -= 1;
         }
         (days, i - st)
@@ -378,27 +494,31 @@ impl P<'_> {
         d.iter().map(|x| DAY_CODES[*x as usize]).collect::<Vec<_>>().join(",")
     }
 
-    /// Répétitions : « tous les mardis », « chaque mois », « toutes les 2 semaines »…
+    /// Répétitions (FR & EN) : « tous les mardis », "every Tuesday", "every 2 weeks"…
     fn repeat_at(&mut self, i: usize) -> Option<usize> {
         let f = self.f(i).to_string();
         let g = self.f(i + 1).to_string();
-        let every = matches!(f.as_str(), "tous" | "toutes" | "chaque");
+        let every = matches!(f.as_str(), "tous" | "toutes" | "chaque" | "every");
         let wk = "MO,TU,WE,TH,FR";
-        if matches!(f.as_str(), "quotidien" | "quotidienne" | "quotidiennement") {
+        if matches!(f.as_str(), "quotidien" | "quotidienne" | "quotidiennement" | "daily") {
             self.x.repeat = Some("FREQ=DAILY".into());
             return Some(1);
         }
-        if matches!(f.as_str(), "hebdo" | "hebdomadaire") {
+        if matches!(f.as_str(), "hebdo" | "hebdomadaire" | "weekly") {
             self.x.repeat = Some("FREQ=WEEKLY".into());
             return Some(1);
         }
-        if matches!(f.as_str(), "mensuel" | "mensuelle" | "mensuellement") {
+        if matches!(f.as_str(), "mensuel" | "mensuelle" | "mensuellement" | "monthly") {
             self.x.repeat = Some("FREQ=MONTHLY".into());
             return Some(1);
         }
-        if matches!(f.as_str(), "annuel" | "annuelle" | "annuellement") {
+        if matches!(f.as_str(), "annuel" | "annuelle" | "annuellement" | "yearly" | "annually") {
             self.x.repeat = Some("FREQ=YEARLY".into());
             return Some(1);
+        }
+        if f == "weekdays" || (f == "on" && g == "weekdays") {
+            self.x.repeat = Some(format!("FREQ=WEEKLY;BYDAY={wk}"));
+            return Some(if f == "on" { 2 } else { 1 });
         }
         if f == "en" && g == "semaine" {
             self.x.repeat = Some(format!("FREQ=WEEKLY;BYDAY={wk}"));
@@ -408,10 +528,25 @@ impl P<'_> {
             self.x.repeat = Some("FREQ=WEEKLY;INTERVAL=2".into());
             return Some(4);
         }
+        if f == "every" && g == "other" {
+            let u = self.f(i + 2).to_string();
+            let fr = match u.as_str() {
+                "day" => Some("DAILY"),
+                "week" => Some("WEEKLY"),
+                "month" => Some("MONTHLY"),
+                "year" => Some("YEARLY"),
+                _ => None,
+            };
+            if let Some(fr) = fr {
+                self.x.repeat = Some(format!("FREQ={fr};INTERVAL=2"));
+                return Some(3);
+            }
+        }
         if f == "du" && weekday_of(&g).is_some() && self.f(i + 2) == "au" {
             if let (Some(a), Some(b)) = (weekday_of(&g), weekday_of(self.f(i + 3))) {
                 if self.x.repeat.is_none()
-                    && (self.x.time.is_some() || (0..self.t.len()).any(|k| matches!(self.f(k), "tous" | "chaque")))
+                    && (self.x.time.is_some()
+                        || (0..self.t.len()).any(|k| matches!(self.f(k), "tous" | "chaque" | "every")))
                 {
                     let days: Vec<u32> = (a..=b).collect();
                     self.x.repeat = Some(format!("FREQ=WEEKLY;BYDAY={}", Self::byday(&days)));
@@ -420,10 +555,18 @@ impl P<'_> {
             }
         }
         if !every {
-            // « le premier lundi du mois »
+            // « le premier lundi du mois » / "first Tuesday of the month"
             if let Some(o) = ordinal(&f) {
                 if let Some(wd) = weekday_of(&g) {
                     if self.f(i + 2) == "du" && self.f(i + 3) == "mois" {
+                        self.x.repeat = Some(format!("FREQ=MONTHLY;BYDAY={o}{}", DAY_CODES[wd as usize]));
+                        return Some(4);
+                    }
+                    if self.f(i + 2) == "of" && self.f(i + 3) == "the" && self.f(i + 4) == "month" {
+                        self.x.repeat = Some(format!("FREQ=MONTHLY;BYDAY={o}{}", DAY_CODES[wd as usize]));
+                        return Some(5);
+                    }
+                    if self.f(i + 2) == "of" && self.f(i + 3) == "month" {
                         self.x.repeat = Some(format!("FREQ=MONTHLY;BYDAY={o}{}", DAY_CODES[wd as usize]));
                         return Some(4);
                     }
@@ -431,16 +574,24 @@ impl P<'_> {
             }
             return None;
         }
-        // chaque / tous / toutes …
+        // chaque / every / tous / toutes …
         let n_idx = i + 1;
-        if f == "chaque" {
+        if f == "chaque" || f == "every" {
             if let Some(o) = ordinal(&g) {
                 if let Some(wd) = weekday_of(self.f(i + 2)) {
                     if self.f(i + 3) == "du" && self.f(i + 4) == "mois" {
                         self.x.repeat = Some(format!("FREQ=MONTHLY;BYDAY={o}{}", DAY_CODES[wd as usize]));
                         return Some(5);
                     }
+                    if self.f(i + 3) == "of" && self.f(i + 4) == "the" && self.f(i + 5) == "month" {
+                        self.x.repeat = Some(format!("FREQ=MONTHLY;BYDAY={o}{}", DAY_CODES[wd as usize]));
+                        return Some(6);
+                    }
                 }
+            }
+            if g == "weekday" || g == "weekdays" {
+                self.x.repeat = Some(format!("FREQ=WEEKLY;BYDAY={wk}"));
+                return Some(2);
             }
             let (days, n) = self.weekday_list(n_idx);
             if n > 0 {
@@ -449,19 +600,43 @@ impl P<'_> {
             }
             let unit = g.as_str();
             let r = match unit {
-                "jour" | "matin" | "soir" => {
-                    if unit == "matin" {
+                "jour" | "matin" | "soir" | "day" | "morning" | "evening" => {
+                    if matches!(unit, "matin" | "morning") {
                         self.x.soft_time.get_or_insert(9 * 3600);
                     }
-                    if unit == "soir" {
+                    if matches!(unit, "soir" | "evening") {
                         self.x.soft_time.get_or_insert(19 * 3600);
                     }
                     "FREQ=DAILY"
                 }
-                "semaine" => "FREQ=WEEKLY",
-                "mois" => "FREQ=MONTHLY",
-                "annee" | "an" => "FREQ=YEARLY",
-                _ => return None,
+                "semaine" | "week" => "FREQ=WEEKLY",
+                "mois" | "month" => "FREQ=MONTHLY",
+                "annee" | "an" | "year" => "FREQ=YEARLY",
+                _ => {
+                    // "every 2 weeks", "every 3 days", "every 5th of the month"
+                    if f == "every" {
+                        if let Some(n) = number(&g).filter(|n| *n >= 1) {
+                            let u = self.f(i + 2).to_string();
+                            if u == "of" && self.f(i + 3) == "the" && self.f(i + 4) == "month" && n <= 31 {
+                                self.x.repeat = Some(format!("FREQ=MONTHLY;BYMONTHDAY={n}"));
+                                return Some(5);
+                            }
+                            let fr = match u.as_str() {
+                                "day" | "days" => Some("DAILY"),
+                                "week" | "weeks" => Some("WEEKLY"),
+                                "month" | "months" => Some("MONTHLY"),
+                                "year" | "years" => Some("YEARLY"),
+                                _ => None,
+                            };
+                            if let Some(fr) = fr {
+                                self.x.repeat =
+                                    Some(if n == 1 { format!("FREQ={fr}") } else { format!("FREQ={fr};INTERVAL={n}") });
+                                return Some(3);
+                            }
+                        }
+                    }
+                    return None;
+                }
             };
             self.x.repeat = Some(r.into());
             return Some(2);
@@ -591,7 +766,7 @@ impl P<'_> {
             let f0 = self.t[0].f.trim_end_matches(':').to_string();
             if self.t[0].f.ends_with(':') || n > 1 {
                 match f0.as_str() {
-                    "tache" | "todo" | "t" | "a faire" if self.t[0].f.ends_with(':') => {
+                    "tache" | "task" | "todo" | "t" | "a faire" if self.t[0].f.ends_with(':') => {
                         self.x.kind = Some("task");
                         self.mark(0, 1);
                     }
@@ -603,25 +778,25 @@ impl P<'_> {
                 }
             }
         }
-        // 3. rappels et durées (avant les heures : « pendant 1h30 »)
+        // 3. rappels et durées (avant les heures : « pendant 1h30 », "for 1h30", "remind 15m")
         let mut i = 0;
         while i < n {
             let f = self.f(i).to_string();
-            if f == "rappel" || f == "rappeler" {
+            if matches!(f.as_str(), "rappel" | "rappeler" | "remind" | "reminder") {
                 let g = self.f(i + 1).to_string();
-                if g == "la" && self.f(i + 2) == "veille" {
+                if (g == "la" && self.f(i + 2) == "veille") || (g == "day" && self.f(i + 2) == "before") {
                     self.x.alarm.push(DAY);
                     self.mark(i, 3);
                 } else if let Some(d) = parse_duration(&g).filter(|d| *d > 0) {
                     self.x.alarm.push(d);
-                    let extra = if self.f(i + 2) == "avant" { 1 } else { 0 };
+                    let extra = if matches!(self.f(i + 2), "avant" | "before") { 1 } else { 0 };
                     self.mark(i, 2 + extra);
                 } else if let (Some(nb), Some(d)) = (number(&g), parse_duration(&format!("1{}", self.f(i + 2)))) {
                     self.x.alarm.push(nb as i64 * d);
-                    let extra = if self.f(i + 3) == "avant" { 1 } else { 0 };
+                    let extra = if matches!(self.f(i + 3), "avant" | "before") { 1 } else { 0 };
                     self.mark(i, 3 + extra);
                 }
-            } else if matches!(f.as_str(), "pendant" | "durant" | "pour") {
+            } else if matches!(f.as_str(), "pendant" | "durant" | "pour" | "for") {
                 let g = self.f(i + 1).to_string();
                 let unit = self.f(i + 2).to_string();
                 if let Some(d) = parse_duration(&g).filter(|_| g.chars().any(|c| c.is_alphabetic()) && !g.contains(':'))
@@ -630,10 +805,10 @@ impl P<'_> {
                     self.mark(i, 2);
                 } else if let Some(nb) = number(&g) {
                     let mult = match unit.trim_end_matches('s') {
-                        "heure" | "h" => Some(3600),
+                        "heure" | "h" | "hour" | "hr" => Some(3600),
                         "minute" | "min" | "mn" => Some(60),
-                        "jour" | "j" => Some(DAY),
-                        "semaine" => Some(7 * DAY),
+                        "jour" | "j" | "day" => Some(DAY),
+                        "semaine" | "week" => Some(7 * DAY),
                         _ => None,
                     };
                     if let Some(m) = mult {
@@ -644,7 +819,11 @@ impl P<'_> {
             } else if f == "toute" && self.f(i + 1) == "la" && self.f(i + 2) == "journee" {
                 self.x.all_day = true;
                 self.mark(i, 3);
-            } else if f == "journee" && i > 0 && matches!(self.t[i - 1].f.as_str(), "la" | "toute") {
+            } else if f == "all" && self.f(i + 1) == "day" {
+                self.x.all_day = true;
+                self.mark(i, 2);
+            } else if f == "all-day" || (f == "journee" && i > 0 && matches!(self.t[i - 1].f.as_str(), "la" | "toute"))
+            {
                 self.x.all_day = true;
                 self.mark(i, 1);
             }
@@ -660,8 +839,8 @@ impl P<'_> {
                     continue;
                 }
                 let f = self.f(i).to_string();
-                if f == "jusqu'au" || (f == "jusqu" && self.f(i + 1) == "au") {
-                    let off = if f == "jusqu'au" { 1 } else { 2 };
+                if f == "jusqu'au" || f == "until" || (f == "jusqu" && self.f(i + 1) == "au") {
+                    let off = if f == "jusqu" { 2 } else { 1 };
                     if let Some((d, k)) = self.date_at(i + off) {
                         self.x.until = Some(d);
                         self.mark(i, off + k);
@@ -670,7 +849,7 @@ impl P<'_> {
                     }
                 }
                 if let Some(nb) = number(&f) {
-                    if self.f(i + 1) == "fois" && self.x.repeat.is_some() {
+                    if matches!(self.f(i + 1), "fois" | "times" | "time") && self.x.repeat.is_some() {
                         self.x.count = Some(nb);
                         self.mark(i, 2);
                     }
@@ -678,31 +857,45 @@ impl P<'_> {
             }
             i += 1;
         }
-        // 5. plages de dates « du 20 au 24 octobre »
+        // 5. plages de dates « du 20 au 24 octobre », "from Oct 20 to Oct 24", "Oct 20 to Oct 24"
         let mut i = 0;
-        while i + 3 < n {
-            if self.f(i) == "du" && !self.used[i] {
-                if let Some(a) = number(self.f(i + 1)).filter(|d| (1..=31).contains(d)) {
-                    if self.f(i + 2) == "au" {
-                        if let Some((end, k)) = self.day_month_at(i + 3) {
-                            if let Some(start) =
-                                Date::new(end.y, end.m, a).map(|d| if d > end { d.add_months(-1) } else { d })
-                            {
-                                self.x.date = Some(start);
-                                self.x.end_date = Some(end);
-                                self.mark(i, 3 + k);
+        while i + 2 < n {
+            if !self.used[i] {
+                if self.f(i) == "du" && i + 3 < n {
+                    if let Some(a) = number(self.f(i + 1)).filter(|d| (1..=31).contains(d)) {
+                        if self.f(i + 2) == "au" {
+                            if let Some((end, k)) = self.day_month_at(i + 3) {
+                                if let Some(start) =
+                                    Date::new(end.y, end.m, a).map(|d| if d > end { d.add_months(-1) } else { d })
+                                {
+                                    self.x.date = Some(start);
+                                    self.x.end_date = Some(end);
+                                    self.mark(i, 3 + k);
+                                }
                             }
                         }
                     }
-                }
-                if self.x.date.is_none() {
-                    if let Some((a, ka)) = self.date_at(i + 1) {
-                        if self.f(i + 1 + ka) == "au" {
-                            if let Some((b, kb)) = self.date_at(i + 2 + ka) {
+                    if self.x.date.is_none() {
+                        if let Some((a, ka)) = self.date_at(i + 1) {
+                            if self.f(i + 1 + ka) == "au" {
+                                if let Some((b, kb)) = self.date_at(i + 2 + ka) {
+                                    let b = if b < a { b.add_days(7) } else { b };
+                                    self.x.date = Some(a);
+                                    self.x.end_date = Some(b);
+                                    self.mark(i, 2 + ka + kb);
+                                }
+                            }
+                        }
+                    }
+                } else if self.x.date.is_none() {
+                    let off = if self.f(i) == "from" { 1 } else { 0 };
+                    if let Some((a, ka)) = self.date_at(i + off) {
+                        if matches!(self.f(i + off + ka), "to" | "through" | "-") {
+                            if let Some((b, kb)) = self.date_at(i + off + ka + 1) {
                                 let b = if b < a { b.add_days(7) } else { b };
                                 self.x.date = Some(a);
                                 self.x.end_date = Some(b);
-                                self.mark(i, 2 + ka + kb);
+                                self.mark(i, off + ka + 1 + kb);
                             }
                         }
                     }
@@ -722,10 +915,10 @@ impl P<'_> {
                 self.x.time = Some(a);
                 self.x.end_time = Some(b);
                 self.mark(i, 1);
-                self.eat_before(i, &["de", "a", "entre"]);
-            } else if matches!(f.as_str(), "de" | "entre")
+                self.eat_before(i, &["de", "a", "entre", "from", "at", "between"]);
+            } else if matches!(f.as_str(), "de" | "entre" | "from" | "between")
                 && time_of(self.f(i + 1)).is_some()
-                && matches!(self.f(i + 2), "a" | "et" | "-" | "jusqu'a")
+                && matches!(self.f(i + 2), "a" | "et" | "-" | "jusqu'a" | "to" | "and" | "until")
                 && time_of(self.f(i + 3)).is_some()
             {
                 self.x.time = time_of(self.f(i + 1));
@@ -735,20 +928,20 @@ impl P<'_> {
                 if self.x.time.is_none() {
                     self.x.time = Some(t);
                     self.mark(i, 1);
-                    self.eat_before(i, &["a", "vers", "des", "pour", "de"]);
-                    // « 14h à 16h », « 14h - 16h »
-                    if matches!(self.f(i + 1), "a" | "-" | "jusqu'a") {
+                    self.eat_before(i, &["a", "vers", "des", "pour", "de", "at", "from", "by"]);
+                    // « 14h à 16h », "2pm to 4pm"
+                    if matches!(self.f(i + 1), "a" | "-" | "jusqu'a" | "to" | "until") {
                         if let Some(e) = time_of(self.f(i + 2)) {
                             self.x.end_time = Some(e);
                             self.mark(i + 1, 2);
                         }
                     }
                 }
-            } else if f == "dans" {
-                if let Some(nb) = number(self.f(i + 1)) {
+            } else if f == "dans" || f == "in" {
+                if let Some(nb) = number(self.f(i + 1)).or(matches!(self.f(i + 1), "a" | "an").then_some(1)) {
                     let u = self.f(i + 2).to_string();
                     let secs = match u.trim_end_matches('s') {
-                        "heure" | "h" => Some(3600),
+                        "heure" | "h" | "hour" | "hr" => Some(3600),
                         "minute" | "min" | "mn" => Some(60),
                         _ => parse_duration(&format!("{nb}{u}"))
                             .filter(|_| u.starts_with(|c: char| c.is_alphabetic()) && u.len() <= 3)
@@ -777,22 +970,30 @@ impl P<'_> {
             if let Some((d, k)) = self.date_at(i) {
                 if self.x.set_date(d) {
                     self.mark(i, k);
-                    self.eat_before(i, &["le", "ce", "cette", "pour", "des", "a", "au"]);
+                    self.eat_before(i, &["le", "ce", "cette", "pour", "des", "a", "au", "on", "this", "by", "due"]);
                     i += k;
                     continue;
                 }
             }
             // moments flous
             let f = self.f(i).to_string();
+            if f == "tonight" {
+                self.x.date.get_or_insert(self.today);
+                self.x.soft_time = Some(19 * 3600);
+                self.mark(i, 1);
+                i += 1;
+                continue;
+            }
             let soft = match f.as_str() {
-                "matin" => Some(9 * 3600),
-                "midi" => Some(12 * 3600),
-                "apres-midi" | "aprem" => Some(14 * 3600),
-                "soir" | "soiree" => Some(19 * 3600),
+                "matin" | "morning" => Some(9 * 3600),
+                "midi" | "noon" => Some(12 * 3600),
+                "apres-midi" | "aprem" | "afternoon" => Some(14 * 3600),
+                "soir" | "soiree" | "evening" => Some(19 * 3600),
                 _ => None,
             };
             if let Some(s) = soft {
-                if i > 0 && matches!(self.t[i - 1].f.as_str(), "ce" | "cet" | "cette") && self.x.date.is_none() {
+                if i > 0 && matches!(self.t[i - 1].f.as_str(), "ce" | "cet" | "cette" | "this") && self.x.date.is_none()
+                {
                     self.x.date = Some(self.today);
                     self.used[i - 1] = true;
                 }
@@ -824,7 +1025,29 @@ pub fn parse(text: &str, now: DateTime) -> Json {
         let lf = fold(last);
         if matches!(
             lf.as_str(),
-            "a" | "le" | "la" | "de" | "du" | "au" | "et" | "pour" | "-" | "," | "ce" | "cette" | "des" | "vers"
+            "a" | "le"
+                | "la"
+                | "de"
+                | "du"
+                | "au"
+                | "et"
+                | "pour"
+                | "-"
+                | ","
+                | "ce"
+                | "cette"
+                | "des"
+                | "vers"
+                | "at"
+                | "on"
+                | "in"
+                | "from"
+                | "to"
+                | "for"
+                | "by"
+                | "the"
+                | "this"
+                | "next"
         ) {
             title.pop();
         } else {
@@ -837,7 +1060,7 @@ pub fn parse(text: &str, now: DateTime) -> Json {
     }
     let mut warnings: Vec<String> = Vec::new();
     if title.is_empty() {
-        warnings.push("titre manquant".into());
+        warnings.push("missing title".into());
     }
 
     let has_time = x.time.is_some() || x.moment.is_some();
@@ -888,7 +1111,7 @@ pub fn parse(text: &str, now: DateTime) -> Json {
     });
 
     if kind == "event" {
-        summary.push("Événement".into());
+        summary.push("Event".into());
         let start_time =
             x.moment.map(|m| m.sec).or(x.time).or(if x.all_day || x.end_date.is_some() { None } else { x.soft_time });
         match start_time {
@@ -926,38 +1149,31 @@ pub fn parse(text: &str, now: DateTime) -> Json {
                 match end.filter(|e| *e > d) {
                     Some(e) => {
                         j.insert("end", e.to_string());
-                        summary.push(format!("du {} au {}", human_date(d), human_date(e)));
+                        summary.push(format!("{} → {}", human_date(d), human_date(e)));
                     }
                     None => summary.push(human_date(d)),
                 }
-                summary.push("toute la journée".into());
+                summary.push("all day".into());
             }
         }
     } else {
-        summary.push("Tâche".into());
+        summary.push("Task".into());
         let due_time = x.moment.map(|m| m.sec).or(x.time);
         match (date, due_time) {
             (_, Some(t)) => {
                 let due = DateTime { date: date_for_time, sec: t };
                 j.insert("due", due.to_string());
-                summary.push(format!("échéance {} à {}", human_date(due.date), due.hm()));
+                summary.push(format!("due {} at {}", human_date(due.date), due.hm()));
             }
             (Some(d), None) => {
                 j.insert("due", d.to_string());
-                summary.push(format!("échéance {}", human_date(d)));
+                summary.push(format!("due {}", human_date(d)));
             }
             (None, None) => {}
         }
         if let Some(p) = x.priority {
             j.insert("priority", p);
-            summary.push(format!(
-                "priorité {}",
-                match p {
-                    "high" => "haute",
-                    "low" => "basse",
-                    _ => "moyenne",
-                }
-            ));
+            summary.push(format!("{p} priority"));
         }
     }
     if let Some(r) = &x.repeat {
@@ -1000,7 +1216,7 @@ pub fn parse(text: &str, now: DateTime) -> Json {
     }
     if !x.alarm.is_empty() {
         let a: Vec<String> = x.alarm.iter().map(|d| format_duration(*d)).collect();
-        summary.push(format!("rappel {}", a.join(", ")));
+        summary.push(format!("remind {}", a.join(", ")));
         j.insert("alarm", a);
     }
     Json::obj().set("kind", kind).set("fields", j).set("summary", summary.join(" · ")).set("warnings", warnings)
@@ -1044,7 +1260,40 @@ mod tests {
         assert_eq!(f(&j, "title"), Some("Rapport"));
         assert_eq!(f(&j, "due"), Some("2026-09-25"));
         assert_eq!(f(&j, "priority"), Some("high"));
-        assert!(j.get("summary").as_str().unwrap().contains("vendredi 25 septembre"));
+        assert!(j.get("summary").as_str().unwrap().contains("Friday, September 25"));
+    }
+
+    #[test]
+    fn english_natural_language() {
+        let j = p("Dentist Friday 2pm-3pm @Clinic #health");
+        assert_eq!(j.get("kind").as_str(), Some("event"));
+        assert_eq!(f(&j, "title"), Some("Dentist"));
+        assert_eq!(f(&j, "start"), Some("2026-09-25 14:00"));
+        assert_eq!(f(&j, "end"), Some("2026-09-25 15:00"));
+        assert_eq!(f(&j, "location"), Some("Clinic"));
+
+        let j = p("Gym every Tuesday 6:30pm for 1h30");
+        assert_eq!(f(&j, "title"), Some("Gym"));
+        assert_eq!(f(&j, "start"), Some("2026-09-29 18:30"));
+        assert_eq!(f(&j, "end"), Some("2026-09-29 20:00"));
+        assert_eq!(f(&j, "repeat"), Some("FREQ=WEEKLY;BYDAY=TU"));
+
+        let j = p("Submit report tomorrow !high ~45m #work");
+        assert_eq!(j.get("kind").as_str(), Some("task"));
+        assert_eq!(f(&j, "title"), Some("Submit report"));
+        assert_eq!(f(&j, "due"), Some("2026-09-25"));
+        assert_eq!(f(&j, "priority"), Some("high"));
+        assert_eq!(f(&j, "estimate"), Some("45m"));
+
+        assert_eq!(f(&p("Yoga every Monday and Thursday at 7am"), "repeat"), Some("FREQ=WEEKLY;BYDAY=MO,TH"));
+        assert_eq!(f(&p("Standup weekdays 9:15am"), "repeat"), Some("FREQ=WEEKLY;BYDAY=MO,TU,WE,TH,FR"));
+        assert_eq!(f(&p("Sync every 2 weeks Thursday 2pm"), "repeat"), Some("FREQ=WEEKLY;INTERVAL=2"));
+        assert_eq!(f(&p("Club first Tuesday of the month 8pm"), "repeat"), Some("FREQ=MONTHLY;BYDAY=1TU"));
+        assert_eq!(f(&p("Call in 2 hours"), "start"), Some("2026-09-24 12:00"));
+        assert_eq!(f(&p("Pay invoice in 3 days"), "due"), Some("2026-09-27"));
+        assert_eq!(f(&p("Vacation Oct 20 to Oct 24"), "start"), Some("2026-10-20"));
+        assert_eq!(f(&p("Vacation Oct 20 to Oct 24"), "end"), Some("2026-10-24"));
+        assert_eq!(f(&p("Movie tonight"), "start"), Some("2026-09-24 19:00"));
     }
 
     #[test]

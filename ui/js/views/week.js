@@ -178,11 +178,11 @@ export function renderWeek(app, el, keep) {
 
   const wkNum = isoWeek(first);
   const allDayHtml = nl
-    ? `<div class="week-allday" style="height:${rowH(need[1])}px${need[1] ? '' : ';border-bottom-width:0'}"><div class="lbl">jour</div><div class="vp"><div class="track" style="grid-template-rows:repeat(${nl}, 24px)">${days.map((_, k) => `<div class="col" style="grid-column:${k + 1}"></div>`).join('')}${allday}</div></div></div>`
+    ? `<div class="week-allday" style="height:${rowH(need[1])}px${need[1] ? '' : ';border-bottom-width:0'}"><div class="lbl">all-day</div><div class="vp"><div class="track" style="grid-template-rows:repeat(${nl}, 24px)">${days.map((_, k) => `<div class="col" style="grid-column:${k + 1}"></div>`).join('')}${allday}</div></div></div>`
     : '';
 
   el.innerHTML = `<div class="week ${keep ? '' : 'swap'}"><div class="week-box c${ncol}" style="--cols:${ncol};--n:${N}">
-    <div class="week-head"><div class="wk-num" title="Semaine ${wkNum}">${wkNum}</div><div class="vp"><div class="track">${head}</div></div></div>
+    <div class="week-head"><div class="wk-num" title="Week ${wkNum}">${wkNum}</div><div class="vp"><div class="track">${head}</div></div></div>
     ${allDayHtml}
     <div class="week-body"><div class="week-body-inner">${hours}<div class="vp"><div class="track cols">${cols}</div></div></div></div></div></div>`;
 
@@ -353,7 +353,7 @@ export function renderWeek(app, el, keep) {
         b = Math.max(0, Math.min(1440, snap(minAt(col, ev.clientY))));
         const lo = Math.min(a, b);
         const hi = Math.max(a + SNAP, b);
-        place(ghost, lo, hi - lo, `Nouvel événement<small>${hm(lo)} – ${hm(hi % 1440)}</small>`);
+        place(ghost, lo, hi - lo, `New event<small>${hm(lo)} – ${hm(hi % 1440)}</small>`);
       },
       end: () => {
         ghost?.remove();
@@ -369,7 +369,7 @@ export function renderWeek(app, el, keep) {
       if (!isEmpty(ev.target, col)) return;
       clearProposal();
       const m = Math.min(1440 - 60, Math.floor(minAt(col, ev.clientY) / 30) * 30);
-      proposal = h(`<button class="slot-new" style="--c:var(--accent);top:calc(var(--hour) * ${m / 60});height:calc(var(--hour) - 2px)"><b>+ Nouveau</b><small>${hm(m)}</small></button>`);
+      proposal = h(`<button class="slot-new" style="--c:var(--accent);top:calc(var(--hour) * ${m / 60});height:calc(var(--hour) - 2px)"><b>+ New</b><small>${hm(m)}</small></button>`);
       proposal.onclick = (e2) => {
         e2.stopPropagation();
         clearProposal();

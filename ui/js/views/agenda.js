@@ -12,28 +12,28 @@ function taskPills(t) {
     const label = relDay(d) || fmtDay(d).split(' ').slice(0, 3).join(' ');
     out += `<span class="pill ${late ? 'late' : d <= today + 1 ? 'soon' : ''}">${esc(label)}${t.due.length > 10 ? ' ' + timeOf(t.due) : ''}</span>`;
   }
-  if (t.priority === 'high') out += `<span class="pill high">${icon('flag')}haute</span>`;
-  if (t.priority === 'low') out += `<span class="pill low">basse</span>`;
+  if (t.priority === 'high') out += `<span class="pill high">${icon('flag')}high</span>`;
+  if (t.priority === 'low') out += `<span class="pill low">low</span>`;
   if (t.repeat) out += `<span class="pill">${icon('repeat')}</span>`;
   for (const tg of t.tags || []) out += `<span class="pill">#${esc(tg)}</span>`;
   return out;
 }
 export { taskPills };
 
-/** Ligne d'un événement ou d'une tâche (vue liste). */
+/** Event or task row (list view). */
 export function rowHtml(x, day, isTask = false, idx = null) {
   const key = idx === null ? '' : ` data-idx="${idx}"`;
   if (isTask || x.kind === 'task') {
     const done = x.status === 'done';
     return `<div class="row ${done ? 'done-txt' : ''}" data-task="${esc(x.id)}"${key}>
-      <button class="check ${done ? 'on' : ''} ${x.priority === 'high' ? 'prio-high' : ''}" data-check aria-label="${done ? 'Rouvrir' : 'Terminer'}"></button>
+      <button class="check ${done ? 'on' : ''} ${x.priority === 'high' ? 'prio-high' : ''}" data-check aria-label="${done ? 'Reopen' : 'Complete'}"></button>
       <div class="main-txt"><b>${esc(x.title)}</b><div class="preview-fields">${taskPills(x)}</div></div></div>`;
   }
   const [a, b] = span(x);
   let time;
-  if (x.all_day) time = b > a ? `Journée<small>jusqu'au ${ymd(b).d} ${MONTHS[ymd(b).m - 1]}</small>` : 'Journée';
-  else if (a < day && b > day) time = 'Toute la journée<small>(suite)</small>';
-  else if (a < day) time = `→ ${timeOf(x.end)}<small>depuis la veille</small>`;
+  if (x.all_day) time = b > a ? `All day<small>until ${MONTHS[ymd(b).m - 1]} ${ymd(b).d}</small>` : 'All day';
+  else if (a < day && b > day) time = 'All day<small>(cont.)</small>';
+  else if (a < day) time = `→ ${timeOf(x.end)}<small>from previous day</small>`;
   else {
     const d = dayOf(x.end) * 1440 + mins(x.end) - (dayOf(x.start) * 1440 + mins(x.start));
     time = `${timeOf(x.start)}<small>${b > a ? '→ ' + fmtDay(b).split(' ').slice(0, 2).join(' ') : fmtDur(d)}</small>`;
@@ -62,7 +62,7 @@ export function bindRows(app, root, items) {
       const btn = e.target.closest('[data-check]');
       const done = it.status !== 'done';
       btn.classList.toggle('on', done);
-      setTimeout(() => app.act('task_done', { id: it.id, done }, done ? `✓ ${it.title}` : `Rouverte : ${it.title}`).catch(() => {}), 180);
+      setTimeout(() => app.act('task_done', { id: it.id, done }, done ? `✓ ${it.title}` : `Reopened: ${it.title}`).catch(() => {}), 180);
       return;
     }
     app.openEditor(it);
@@ -84,7 +84,7 @@ export function renderAgenda(app, el, keep) {
   };
   let html = '';
   if (overdue.length) {
-    html += `<div class="day-group"><h4><span style="color:var(--danger)">En retard</span><small>${overdue.length}</small></h4><div class="card">${overdue.map((t) => add(t, today, true)).join('')}</div></div>`;
+    html += `<div class="day-group"><h4><span style="color:var(--danger)">Overdue</span><small>${overdue.length}</small></h4><div class="card">${overdue.map((t) => add(t, today, true)).join('')}</div></div>`;
   }
   let shown = 0;
   for (let n = today; n < today + S.agendaDays; n++) {
@@ -106,16 +106,16 @@ export function renderAgenda(app, el, keep) {
         body += add(e, n);
       }
       body += dayTasks.map((t) => add(t, n, true)).join('');
-      if (!dayEv.length && !dayTasks.length) body = `<div class="empty"><span class="big-ico">☀️</span>Rien de prévu aujourd'hui.</div>`;
+      if (!dayEv.length && !dayTasks.length) body = `<div class="empty"><span class="big-ico">☀️</span>Nothing scheduled today.</div>`;
     } else {
       body = dayEv.map((e) => add(e, n)).join('') + dayTasks.map((t) => add(t, n, true)).join('');
     }
     html += `<div class="day-group" data-day="${n}"${keep ? '' : ` style="animation-delay:${Math.min(shown, 8) * 30}ms"`}><h4>${rel ? `<span class="rel">${rel}</span>` : ''}${cap(fmtDay(n))}</h4><div class="card">${body}</div></div>`;
   }
   if (undated.length) {
-    html += `<div class="day-group"><h4>Sans échéance<small>${undated.length}</small></h4><div class="card">${undated.slice(0, 8).map((t) => add(t, today, true)).join('')}</div></div>`;
+    html += `<div class="day-group"><h4>No due date<small>${undated.length}</small></h4><div class="card">${undated.slice(0, 8).map((t) => add(t, today, true)).join('')}</div></div>`;
   }
-  html += `<button class="btn load-more" data-more>Afficher les ${S.agendaDays < 60 ? 30 : 60} jours suivants</button>`;
+  html += `<button class="btn load-more" data-more>Show next ${S.agendaDays < 60 ? 30 : 60} days</button>`;
   el.innerHTML = `<div class="agenda swap"><div class="agenda-inner">${html}</div></div>`;
   const box = el.firstElementChild;
   box.scrollTop = scroll;

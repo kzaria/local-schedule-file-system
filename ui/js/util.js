@@ -10,11 +10,11 @@ export const icon = (n, cls = '') => `<svg class="${cls}"><use href="#i-${n}"/><
 
 const p2 = (n) => String(n).padStart(2, '0');
 
-export const MONTHS = ['janvier', 'février', 'mars', 'avril', 'mai', 'juin', 'juillet', 'août', 'septembre', 'octobre', 'novembre', 'décembre'];
-export const MONTHS_SHORT = ['janv.', 'févr.', 'mars', 'avr.', 'mai', 'juin', 'juil.', 'août', 'sept.', 'oct.', 'nov.', 'déc.'];
-export const DAYS = ['lundi', 'mardi', 'mercredi', 'jeudi', 'vendredi', 'samedi', 'dimanche'];
-export const DAYS_SHORT = ['lun.', 'mar.', 'mer.', 'jeu.', 'ven.', 'sam.', 'dim.'];
-export const DAYS_1 = ['L', 'M', 'M', 'J', 'V', 'S', 'D'];
+export const MONTHS = ['January', 'February', 'March', 'April', 'May', 'June', 'July', 'August', 'September', 'October', 'November', 'December'];
+export const MONTHS_SHORT = ['Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun', 'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec'];
+export const DAYS = ['Monday', 'Tuesday', 'Wednesday', 'Thursday', 'Friday', 'Saturday', 'Sunday'];
+export const DAYS_SHORT = ['Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat', 'Sun'];
+export const DAYS_1 = ['M', 'T', 'W', 'T', 'F', 'S', 'S'];
 
 /** « 2026-09-24 » → numéro de jour depuis 1970-01-01. */
 export function dn(s) {
@@ -64,29 +64,29 @@ export function addMonths(n, k) {
   return Math.floor(Date.UTC(t.getUTCFullYear(), t.getUTCMonth(), Math.min(d, dim)) / 864e5);
 }
 
-/** « jeudi 24 septembre » */
+/** "Thursday, September 24" */
 export function fmtDay(n, withYear = false) {
   const { y, m, d } = ymd(n);
-  return `${DAYS[wd(n)]} ${d === 1 ? '1er' : d} ${MONTHS[m - 1]}${withYear ? ' ' + y : ''}`;
+  return `${DAYS[wd(n)]}, ${MONTHS[m - 1]} ${d}${withYear ? ', ' + y : ''}`;
 }
 export function fmtShort(n) {
   const { m, d } = ymd(n);
-  return `${DAYS_SHORT[wd(n)]} ${d} ${MONTHS_SHORT[m - 1]}`;
+  return `${DAYS_SHORT[wd(n)]}, ${MONTHS_SHORT[m - 1]} ${d}`;
 }
 export function relDay(n) {
   const t = todayN();
-  if (n === t) return "Aujourd'hui";
-  if (n === t + 1) return 'Demain';
-  if (n === t - 1) return 'Hier';
-  if (n === t + 2) return 'Après-demain';
+  if (n === t) return 'Today';
+  if (n === t + 1) return 'Tomorrow';
+  if (n === t - 1) return 'Yesterday';
+  if (n === t + 2) return 'In 2 days';
   return '';
 }
-/** durée lisible : 90 → « 1 h 30 » */
+/** Readable duration: 90 → "1h 30m" */
 export function fmtDur(m) {
-  if (m < 60) return `${m} min`;
+  if (m < 60) return `${m}m`;
   const h = Math.floor(m / 60);
   const r = m % 60;
-  return r ? `${h} h ${p2(r)}` : `${h} h`;
+  return r ? `${h}h ${p2(r)}m` : `${h}h`;
 }
 export const cap = (s) => (s ? s[0].toUpperCase() + s.slice(1) : s);
 
