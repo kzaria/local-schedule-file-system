@@ -2,16 +2,16 @@
 # PKGBUILD depuis les sources (compile la CLI et l'application Tauri).
 # Pour installer sans compiler, préférez ../arch-bin/PKGBUILD.
 pkgname=agenda
-pkgver=0.4.2
+pkgver=0.5.0
 pkgrel=1
-pkgdesc="Agenda et tâches local-first (Markdown + YAML) : app de bureau Tauri et CLI"
+pkgdesc="Local-first, AI-native Markdown+YAML calendar and task manager (Tauri desktop app & CLI)"
 arch=('x86_64' 'aarch64')
 url="https://github.com/kzaria/local-schedule-file-system"
 license=('MIT')
 depends=('webkit2gtk-4.1' 'gtk3')
 makedepends=('rust' 'cargo' 'nodejs' 'npm')
-optdepends=('libnotify: rappels via notify-send (agenda remind)'
-            'curl: abonnements iCalendar et envoi vers ntfy')
+optdepends=('libnotify: desktop reminders via notify-send (agenda remind)'
+            'curl: iCalendar subscriptions and ntfy push reminders')
 provides=('agenda')
 conflicts=('agenda-bin')
 options=('!lto' '!debug')

@@ -2,7 +2,7 @@
   "$schema": "https://schema.tauri.app/config/2",
   "productName": "Agenda",
   "mainBinaryName": "agenda-app",
-  "version": "0.4.2",
+  "version": "0.5.0",
   "identifier": "dev.localfirst.agenda",
   "build": {
     "frontendDist": "../../ui"
@@ -28,8 +28,8 @@
     "active": true,
     "targets": ["deb", "appimage", "app", "dmg"],
     "category": "Productivity",
-    "shortDescription": "Agenda et tâches local-first en Markdown",
-    "longDescription": "Agenda et gestionnaire de tâches dont la source de vérité est un dossier de fichiers Markdown avec en-tête YAML.",
+    "shortDescription": "Local-first Markdown calendar and task manager",
+    "longDescription": "Local-first, AI-native calendar and task manager backed by plain Markdown files with YAML front matter.",
     "icon": [
       "icons/32x32.png",
       "icons/128x128.png",

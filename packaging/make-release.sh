@@ -25,27 +25,34 @@ repo=${GITHUB_REPOSITORY:-kzaria/local-schedule-file-system}
 {
   echo "## Agenda $tag"
   echo
-  echo "Agenda et gestionnaire de tâches **local-first** en Markdown + YAML et Rust zéro dépendance."
-  echo "Synchronisable avec Syncthing, Git ou Nextcloud — sans compte ni cloud obligatoire."
+  echo "**Local-first, AI-native calendar & task manager** built in zero-dependency Rust + Tauri 2."
+  echo "Simple app for humans on Linux, macOS, Android & web — maximally composable CLI + 21-tool MCP engine underneath."
+  echo "Sync plain Markdown+YAML files with Syncthing, Git, Nextcloud, or rsync — no cloud account required."
   echo
-  echo "- Guide d'installation : [INSTALLER.md](https://github.com/$repo/blob/$tag/INSTALLER.md)"
-  echo "- Format des fichiers : [docs/AGENDA.md](https://github.com/$repo/blob/$tag/docs/AGENDA.md)"
-  echo "- Agents IA (21 outils MCP + CLI) : [docs/AGENTS-IA.md](https://github.com/$repo/blob/$tag/docs/AGENTS-IA.md)"
-  echo "- **Open-source (MIT) et fork libre** : [CONTRIBUTING.md](https://github.com/$repo/blob/$tag/CONTRIBUTING.md) (la CI recompile Linux, macOS, Android et CLI directement sur votre fork)"
+  echo "### Quick Install (CLI, no sudo, SHA-256 verified)"
+  echo '```sh'
+  echo "curl -fsSL https://raw.githubusercontent.com/$repo/$tag/install.sh | sh -s -- --dir ~/agenda"
+  echo '```'
   echo
-  echo "| Appareil | Fichier |"
+  echo "- Autonomous AI agent setup: [llms.txt](https://github.com/$repo/blob/$tag/llms.txt)"
+  echo "- Install guide (all platforms): [INSTALL.md](https://github.com/$repo/blob/$tag/INSTALL.md)"
+  echo "- AI Agents (composable CLI + 21 MCP tools): [docs/AI-AGENTS.md](https://github.com/$repo/blob/$tag/docs/AI-AGENTS.md)"
+  echo "- File format specification: [docs/AGENDA.md](https://github.com/$repo/blob/$tag/docs/AGENDA.md)"
+  echo "- **MIT open-source & fork-friendly**: [CONTRIBUTING.md](https://github.com/$repo/blob/$tag/CONTRIBUTING.md)"
+  echo
+  echo "| Platform | File |"
   echo "|---|---|"
-  echo "| Arch Linux | \`PKGBUILD\` puis \`makepkg -si\` |"
-  echo "| Linux (Debian / Ubuntu / autres) | \`Agenda_amd64.deb\`, \`Agenda_amd64.AppImage\` |"
-  echo "| macOS (Apple Silicon et Intel) | \`Agenda_universal.dmg\` (app non signée : clic droit → Ouvrir) |"
+  echo "| Arch Linux | \`PKGBUILD\` then \`makepkg -si\` |"
+  echo "| Linux (Debian / Ubuntu / others) | \`Agenda_amd64.deb\`, \`Agenda_amd64.AppImage\` |"
+  echo "| macOS (Apple Silicon & Intel) | \`Agenda_universal.dmg\` (unsigned app: right-click → Open) |"
   echo "| Android (arm64, armv7) | \`agenda.apk\` |"
   echo "| CLI / VPS / MCP | \`agenda-linux-x86_64\`, \`agenda-linux-aarch64\`, \`agenda-macos-arm64\`, \`agenda-macos-x86_64\` |"
   echo
-  [ -n "$cert" ] && echo "Certificat de l'APK (SHA-256) : \`$cert\`" && echo
+  [ -n "$cert" ] && echo "APK signing certificate (SHA-256): \`$cert\`" && echo
   if [ "$signing" != stable ]; then
-    echo "> ⚠️ **APK signé avec une clé temporaire** : les secrets de signature ne sont pas encore configurés."
-    echo "> Une future version signée avec la clé définitive demandera de désinstaller cette app une fois."
+    echo "> ⚠️ **APK signed with an ephemeral key**: persistent signing secrets are not configured yet."
+    echo "> A future release signed with a permanent key will require uninstalling this APK once before upgrading."
     echo
   fi
-  echo "Vérification : \`sha256sum -c SHA256SUMS --ignore-missing\`"
+  echo "Verify downloads: \`sha256sum -c SHA256SUMS --ignore-missing\`"
 } > "$root/dist-notes.md"
