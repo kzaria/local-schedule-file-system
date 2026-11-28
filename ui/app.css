@@ -547,7 +547,7 @@ svg:where(:not([width])) { width: 18px; height: 18px; flex: none; }
   --gut: 52px;
 }
 /* trois pages côte à côte ; la page visible est celle du milieu */
-.week-box .vp { flex: 1; min-width: 0; overflow: hidden; position: relative; }
+.week-box .vp { flex: 1; min-width: 0; overflow: hidden; overflow: clip; position: relative; }
 .week-box .track {
   display: grid;
   grid-template-columns: repeat(var(--n), minmax(0, 1fr));
@@ -590,7 +590,7 @@ svg:where(:not([width])) { width: 18px; height: 18px; flex: none; }
 }
 .week-head .h.today b { background: var(--accent); color: #fff; font-weight: 500; }
 
-.week-allday { display: flex; border-bottom: 1px solid var(--line); background: var(--panel); flex: none; }
+.week-allday { display: flex; border-bottom: 1px solid var(--line); background: var(--panel); flex: none; overflow: hidden; }
 .week-allday .lbl { width: var(--gut); flex: none; font-size: 10.5px; color: var(--text-3); padding: 8px 6px; text-align: right; }
 .week-allday .track { grid-auto-rows: 24px; row-gap: 2px; padding: 4px 0; }
 .week-allday .col { grid-row: 1 / -1; }

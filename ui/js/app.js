@@ -1,6 +1,6 @@
 // Point d'entrée de l'interface.
 import { call, host, ApiError } from './api.js';
-import { $, $$, esc, icon, todayN, weekStart, monthStart, addMonths, ymd, ds, MONTHS, MONTHS_SHORT, isNarrow, cap, h, nowMin } from './util.js';
+import { $, $$, esc, icon, todayN, weekStart, monthStart, addMonths, ymd, ds, dayOf, mins, MONTHS, MONTHS_SHORT, isNarrow, cap, h, nowMin } from './util.js';
 import { renderMonth } from './views/month.js';
 import { renderWeek, firstDay, colsOf } from './views/week.js';
 import { renderAgenda } from './views/agenda.js';
@@ -227,10 +227,11 @@ function range() {
     }
     case 'week':
     case 'days3': {
-      // trois pages : précédente, actuelle, suivante (balayage sans attente)
+      // deux pages de chaque côté : la grille en rend trois (balayage sans attente),
+      // et deux balayages rapides de suite trouvent encore leurs données.
       const n = colsOf(S.view);
       const s = firstDay(S.view, c);
-      return [s - n, s + 2 * n];
+      return [s - 2 * n, s + 3 * n];
     }
     case 'agenda':
       return [todayN(), todayN() + S.agendaDays];
@@ -249,6 +250,16 @@ const scrollIdle = async () => {
     await new Promise((r) => setTimeout(r, 120));
   }
 };
+// Doigt posé : reconstruire la grille maintenant casserait le geste qui commence.
+let pointers = 0;
+document.addEventListener('pointerdown', (e) => e.pointerType !== 'mouse' && pointers++, true);
+for (const t of ['pointerup', 'pointercancel']) document.addEventListener(t, (e) => e.pointerType !== 'mouse' && (pointers = Math.max(0, pointers - 1)), true);
+const gestureIdle = async () => {
+  while (pointers || document.body.dataset.swiping || document.body.dataset.dragging) {
+    await new Promise((r) => setTimeout(r, 60));
+  }
+};
+const absOf = (t) => dayOf(t) * 1440 + mins(t);
 
 let refreshing = null;
 app.refresh = async (opts = {}) => {
@@ -262,8 +273,17 @@ app.refresh = async (opts = {}) => {
     if (metaStale) {
       reqs.push(call('tasks', { include_done: needDone }), call('calendars'));
     }
+    const version = S.version;
     const res = await Promise.all(reqs);
-    S.rawEvents = res[0].events;
+    // Garde les événements déjà chargés hors de la plage demandée (pages visitées) tant
+    // que rien n'a changé : revenir en arrière ne montre jamais une page vide.
+    const lo = a * 1440;
+    const hi = b * 1440;
+    const near = (e) => absOf(e.end) > lo - 60 * 1440 && absOf(e.start) < hi + 60 * 1440;
+    const outside = (e) => absOf(e.end) <= lo || absOf(e.start) >= hi;
+    const kept = S.listVersion === version ? S.rawEvents.filter((e) => outside(e) && near(e)) : [];
+    S.listVersion = version;
+    S.rawEvents = kept.concat(res[0].events);
     if (metaStale) {
       S.tasks = res[1];
       S.calendars = res[2];
@@ -271,7 +291,8 @@ app.refresh = async (opts = {}) => {
       S.cachedTasksIncludeDone = needDone;
     }
     S.events = S.rawEvents.filter((e) => !app.isHidden(e.calendar));
-    app.render();
+    await gestureIdle();
+    app.render({ ifChanged: true });
   };
   // évite les rafraîchissements concurrents
   if (refreshing) {
@@ -314,8 +335,20 @@ app.setTitle = (html) => {
   if (t && t.innerHTML !== html) t.innerHTML = html;
 };
 
-app.render = () => {
+// Ce qui détermine l'écran : un rafraîchissement qui ne change rien ne reconstruit pas
+// la vue (sinon chaque changement de page la reconstruisait deux fois).
+let lastSig = '';
+function signature() {
+  const [a, b] = S.view === 'week' || S.view === 'days3' ? [firstDay(S.view, S.cursor) - colsOf(S.view), firstDay(S.view, S.cursor) + 2 * colsOf(S.view)] : range();
+  const evs = S.events.filter((e) => absOf(e.end) >= a * 1440 && absOf(e.start) < b * 1440);
+  return JSON.stringify([S.view, S.cursor, S.selDay, todayN(), S.agendaDays, evs, S.tasks, S.calendars]);
+}
+
+app.render = (opts = {}) => {
   if (!S.info) return;
+  const sig = signature();
+  if (opts.ifChanged && sig === lastSig && $('#view').dataset.view === S.view) return;
+  lastSig = sig;
   const view = $('#view');
   S.lastDayRendered = todayN();
   app.setTitle(title());
@@ -386,10 +419,9 @@ app.step = (k) => {
 app.slideTracks = (box, vp, dir, then) => {
   const tracks = [...box.querySelectorAll('.track')];
   if (matchMedia('(prefers-reduced-motion: reduce)').matches || !vp.clientWidth) return then();
-  const w = vp.clientWidth;
   for (const t of tracks) {
     t.style.transition = 'transform 200ms cubic-bezier(.2,.8,.2,1)';
-    t.style.transform = `translate3d(${(-1 - dir) * w}px,0,0)`;
+    t.style.transform = `translate3d(${((-1 - dir) * 100) / 3}%,0,0)`;
   }
   setTimeout(then, 200);
 };

@@ -104,25 +104,34 @@ export function renderWeek(app, el, keep) {
     const b = dayOf(e.end) * 1440 + mins(e.end);
     return { e, i, a, b, top: e.all_day || b - a >= 1440, sp: span(e) };
   });
-  const last = days[N - 1];
-  const tops = evs.filter((x) => x.top && x.sp[0] <= last && x.sp[1] >= d0).sort((p, q) => p.sp[0] - q.sp[0] || q.sp[1] - p.sp[1]);
-  const lanes = [];
+  // Rangées calculées page par page : une page s'affiche toujours pareil, qu'elle soit
+  // voisine ou centrée. La hauteur du bandeau est celle de la page visible ; pendant
+  // un balayage elle passe en douceur à celle de la page qui arrive (pas de saut).
+  const tops = evs.filter((x) => x.top).sort((p, q) => p.sp[0] - q.sp[0] || q.sp[1] - p.sp[1]);
+  const need = [0, 0, 0];
   let allday = '';
-  for (const x of tops) {
-    const a = Math.max(x.sp[0], d0) - d0;
-    const b = Math.min(x.sp[1], last) - d0;
-    let l = lanes.findIndex((row) => row.every((v, k) => !v || k < a || k > b));
-    if (l < 0) {
-      l = lanes.length;
-      lanes.push(new Array(N).fill(false));
+  for (let p = 0; p < 3; p++) {
+    const p0 = d0 + p * ncol;
+    const p1 = p0 + ncol - 1;
+    const lanes = [];
+    for (const x of tops) {
+      if (x.sp[0] > p1 || x.sp[1] < p0) continue;
+      const a = Math.max(x.sp[0], p0) - d0;
+      const b = Math.min(x.sp[1], p1) - d0;
+      let l = lanes.findIndex((row) => row.every((v, k) => !v || k < a || k > b));
+      if (l < 0) {
+        l = lanes.length;
+        lanes.push(new Array(N).fill(false));
+      }
+      for (let k = a; k <= b; k++) lanes[l][k] = true;
+      const cls = ['chip', 'bar', x.sp[0] < p0 ? 'cont-l' : '', x.sp[1] > p1 ? 'cont-r' : '', x.e.status === 'cancelled' ? 'cancelled' : ''].join(' ');
+      allday += `<div class="${cls}" data-i="${x.i}" style="grid-column:${a + 1} / span ${b - a + 1};grid-row:${l + 1};--c:${esc(x.e.color)}" title="${esc(x.e.title)}"><span class="n">${esc(x.e.title)}</span></div>`;
     }
-    for (let k = a; k <= b; k++) lanes[l][k] = true;
-    const cls = ['chip', 'bar', x.sp[0] < d0 ? 'cont-l' : '', x.sp[1] > last ? 'cont-r' : '', x.e.status === 'cancelled' ? 'cancelled' : ''].join(' ');
-    allday += `<div class="${cls}" data-i="${x.i}" style="grid-column:${a + 1} / span ${b - a + 1};grid-row:${l + 1};--c:${esc(x.e.color)}" title="${esc(x.e.title)}"><span class="n">${esc(x.e.title)}</span></div>`;
+    need[p] = lanes.length;
   }
-  // la bande n'apparaît que si la page visible a des événements « journée »
-  const visTop = tops.some((x) => x.sp[0] <= first + ncol - 1 && x.sp[1] >= first);
-  const nl = visTop ? lanes.length : 0;
+  const nl = Math.max(...need);
+  // hauteur du bandeau pour n rangées : 24 px par rangée, 2 px entre, 4 px en haut et en bas
+  const rowH = (n) => (n ? n * 24 + (n - 1) * 2 + 8 : 0);
 
   let head = '';
   let cols = '';
@@ -169,7 +178,7 @@ export function renderWeek(app, el, keep) {
 
   const wkNum = isoWeek(first);
   const allDayHtml = nl
-    ? `<div class="week-allday"><div class="lbl">jour</div><div class="vp"><div class="track" style="grid-template-rows:repeat(${nl}, 24px)">${days.map((_, k) => `<div class="col" style="grid-column:${k + 1}"></div>`).join('')}${allday}</div></div></div>`
+    ? `<div class="week-allday" style="height:${rowH(need[1])}px${need[1] ? '' : ';border-bottom-width:0'}"><div class="lbl">jour</div><div class="vp"><div class="track" style="grid-template-rows:repeat(${nl}, 24px)">${days.map((_, k) => `<div class="col" style="grid-column:${k + 1}"></div>`).join('')}${allday}</div></div></div>`
     : '';
 
   el.innerHTML = `<div class="week ${keep ? '' : 'swap'}"><div class="week-box c${ncol}" style="--cols:${ncol};--n:${N}">
@@ -190,13 +199,28 @@ export function renderWeek(app, el, keep) {
   }
 
   // ------------------------------------------------ balayage et molette horizontale
+  const adRow = el.querySelector('.week-allday');
+  /** f : avancement en pages (+1 page précédente, −1 suivante) ; dur : durée d'animation. */
+  const rowTo = (f, dur) => {
+    if (!adRow) return;
+    f = Math.max(-1, Math.min(1, f));
+    const hgt = rowH(need[1]) + (rowH(need[f > 0 ? 0 : 2]) - rowH(need[1])) * Math.abs(f);
+    adRow.style.transition = dur ? `height ${dur}ms cubic-bezier(.2,.8,.2,1)` : 'none';
+    adRow.style.height = hgt + 'px';
+    adRow.style.borderBottomWidth = hgt > 0.5 ? '' : '0';
+  };
   swipe(box, {
     tracks: () => [...box.querySelectorAll('.track')],
-    width: () => vp.clientWidth,
+    width: () => vp.getBoundingClientRect().width,
+    page: 1 / 3,
     base: -1,
+    progress: rowTo,
     commit: (dir) => app.go(S.cursor + dir * ncol, { instant: true }),
   });
-  el.slide = (dir) => app.slideTracks(box, vp, dir, () => app.go(S.cursor + dir * ncol, { instant: true }));
+  el.slide = (dir) => {
+    rowTo(-dir, 200);
+    app.slideTracks(box, vp, dir, () => app.go(S.cursor + dir * ncol, { instant: true }));
+  };
   box.addEventListener('wheel', (e) => onWheel(app, e), { passive: true });
 
   el.querySelector('.week-head .track').onclick = (e) => {

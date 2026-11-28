@@ -21,6 +21,10 @@ const DUR = 230; // ms de l'animation de fin
  * @param {number|(() => number)} [o.base]  décalage de repos en pages (−1 pour une piste à 3 pages centrée)
  * @param {() => boolean} [o.enabled]  le balayage est-il actif (ex. seulement sur téléphone) ?
  * @param {boolean} [o.peek] sans pages voisines rendues : le contenu suit le doigt avec un fondu
+ * @param {number} [o.page] largeur d'une page en fraction de la piste (ex. 1/3) : le décalage est
+ *   alors posé en % de chaque piste, exact au sous-pixel même si les pistes n'ont pas la même largeur
+ * @param {(f: number, dur: number) => void} [o.progress] avancement en pages (+1 = page précédente
+ *   entièrement visible, −1 = suivante), avec la durée d'animation (0 = suit le doigt)
  */
 export function swipe(zone, o) {
   const baseOf = () => (typeof o.base === 'function' ? o.base() : o.base ?? 0);
@@ -28,9 +32,10 @@ export function swipe(zone, o) {
   let st = null;
 
   const set = (px, anim) => {
+    if (o.progress) o.progress(px === null ? 0 : px / o.width() - base, anim ? DUR : 0);
     for (const t of o.tracks()) {
       t.style.transition = anim ? `transform ${DUR}ms cubic-bezier(.2,.8,.2,1), opacity ${DUR}ms` : 'none';
-      t.style.transform = px === null ? '' : `translate3d(${px}px,0,0)`;
+      t.style.transform = px === null ? '' : o.page ? `translate3d(${(px / o.width()) * o.page * 100}%,0,0)` : `translate3d(${px}px,0,0)`;
       if (o.peek) t.style.opacity = px === null ? '' : String(Math.max(0.25, 1 - Math.abs(px - base * o.width()) / o.width()));
     }
   };
