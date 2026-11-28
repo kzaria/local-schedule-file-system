@@ -1,5 +1,6 @@
-// Vue Aujourd'hui : liste des prochains jours, tâches en retard et à échéance.
-import { esc, icon, todayN, dayOf, ds, mins, timeOf, fmtDay, relDay, ymd, MONTHS, DAYS, fmtDur, nowMin, cap } from '../util.js';
+// Vue Planning : liste des prochains jours, tâches en retard et à échéance.
+// Le titre suit le mois du jour en haut de l'écran pendant le défilement.
+import { esc, icon, todayN, dayOf, ds, mins, timeOf, fmtDay, relDay, ymd, MONTHS, fmtDur, nowMin, cap } from '../util.js';
 import { span } from './month.js';
 
 function taskPills(t) {
@@ -81,10 +82,7 @@ export function renderAgenda(app, el, keep) {
     items.push(x);
     return rowHtml(x, day, isTask, items.length - 1);
   };
-  const todayEvents = evs.filter((x) => x.s[0] <= today && x.s[1] >= today).map((x) => x.e);
-  const todayTasks = open.filter((t) => t.due && dayOf(t.due) === today);
-  const { y, m, d } = ymd(today);
-  let html = `<div class="hero"><div class="big">${d}</div><div class="sub"><b>${DAYS[(((today + 3) % 7) + 7) % 7]}</b>${MONTHS[m - 1]} ${y} · ${todayEvents.length} événement${todayEvents.length > 1 ? 's' : ''}${todayTasks.length ? ` · ${todayTasks.length} tâche${todayTasks.length > 1 ? 's' : ''}` : ''}</div></div>`;
+  let html = '';
   if (overdue.length) {
     html += `<div class="day-group"><h4><span style="color:var(--danger)">En retard</span><small>${overdue.length}</small></h4><div class="card">${overdue.map((t) => add(t, today, true)).join('')}</div></div>`;
   }
@@ -112,7 +110,7 @@ export function renderAgenda(app, el, keep) {
     } else {
       body = dayEv.map((e) => add(e, n)).join('') + dayTasks.map((t) => add(t, n, true)).join('');
     }
-    html += `<div class="day-group" style="animation-delay:${Math.min(shown, 8) * 30}ms"><h4>${rel ? `<span class="rel">${rel}</span>` : ''}${cap(fmtDay(n))}</h4><div class="card">${body}</div></div>`;
+    html += `<div class="day-group" data-day="${n}"${keep ? '' : ` style="animation-delay:${Math.min(shown, 8) * 30}ms"`}><h4>${rel ? `<span class="rel">${rel}</span>` : ''}${cap(fmtDay(n))}</h4><div class="card">${body}</div></div>`;
   }
   if (undated.length) {
     html += `<div class="day-group"><h4>Sans échéance<small>${undated.length}</small></h4><div class="card">${undated.slice(0, 8).map((t) => add(t, today, true)).join('')}</div></div>`;
@@ -123,6 +121,30 @@ export function renderAgenda(app, el, keep) {
   box.scrollTop = scroll;
   if (keep) box.classList.remove('swap');
   bindRows(app, box, items);
+  // titre = mois du premier jour visible (lecture des positions une fois par image)
+  const groupsEl = [...box.querySelectorAll('.day-group[data-day]')];
+  let pending = false;
+  const sync = () => {
+    pending = false;
+    const top = box.getBoundingClientRect().top + 8;
+    let cur = groupsEl[0];
+    for (const g of groupsEl) {
+      if (g.getBoundingClientRect().bottom > top) {
+        cur = g;
+        break;
+      }
+    }
+    if (!cur) return;
+    S.agendaTop = +cur.dataset.day;
+    app.setTitle(app.monthTitle(S.agendaTop));
+  };
+  box.addEventListener('scroll', () => {
+    if (!pending) {
+      pending = true;
+      requestAnimationFrame(sync);
+    }
+  }, { passive: true });
+  sync();
   box.querySelector('[data-more]').addEventListener('click', (e) => {
     e.stopPropagation();
     S.agendaDays += S.agendaDays < 60 ? 30 : 60;

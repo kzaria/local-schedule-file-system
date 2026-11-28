@@ -1,6 +1,7 @@
 // Vue Mois : grille de 6 semaines, barres multi-jours, glisser-déposer entre jours.
-import { esc, todayN, weekStart, monthStart, ymd, dayOf, ds, mins, timeOf, isNarrow, MONTHS_SHORT, DAYS_SHORT, fmtDay, cap, h } from '../util.js';
+import { esc, todayN, weekStart, monthStart, addMonths, ymd, dayOf, ds, mins, timeOf, isNarrow, MONTHS_SHORT, DAYS_SHORT, fmtDay, cap, h } from '../util.js';
 import { draggable } from '../dnd.js';
+import { swipe, slideOut } from '../swipe.js';
 import { rowHtml, bindRows } from './agenda.js';
 
 /** Jours couverts par une occurrence (fin incluse). */
@@ -77,6 +78,7 @@ export function renderMonth(app, el) {
   el.innerHTML = `<div class="month swap"><div class="month-dows">${DAYS_SHORT.map((d) => `<div>${d}</div>`).join('')}</div><div class="month-grid">${rows}</div></div>`;
 
   const grid = el.querySelector('.month-grid');
+  monthSwipe(app, el, grid);
   // clic sur un numéro : semaine de ce jour ; « +N » : vue jour
   grid.addEventListener('click', (e) => {
     const more = e.target.closest('[data-more]');
@@ -154,6 +156,7 @@ export function renderMonth(app, el) {
     }
   };
   draggable(grid, {
+    touch: false,
     filter: (ev) => !ev.target.closest('.chip, .more, .num'),
     start: (ev, p) => {
       const c = cellAt(p.x, p.y);
@@ -183,6 +186,21 @@ export function renderMonth(app, el) {
   });
 }
 
+/** Balayage horizontal : mois précédent / suivant (la grille suit le doigt). */
+function monthSwipe(app, el, grid) {
+  const S = app.state;
+  if (S.enterDir) {
+    grid.classList.add(S.enterDir > 0 ? 'enter-r' : 'enter-l');
+    S.enterDir = 0;
+  }
+  const go = (dir) => {
+    S.enterDir = dir;
+    return app.go(addMonths(S.cursor, dir));
+  };
+  swipe(grid, { tracks: () => [grid], width: () => grid.clientWidth, peek: true, commit: go });
+  el.slide = (dir) => slideOut(grid, dir, () => go(dir));
+}
+
 function renderCompact(app, el, evs, start, month, today) {
   const S = app.state;
   let rows = '';
@@ -206,7 +224,9 @@ function renderCompact(app, el, evs, start, month, today) {
   el.innerHTML = `<div class="month compact swap"><div class="month-dows">${DAYS_SHORT.map((d) => `<div>${d[0].toUpperCase()}</div>`).join('')}</div>
     <div class="month-grid">${rows}</div>
     <div class="month-day-list"><div class="day-group"><h4>${cap(fmtDay(sel))}</h4>${list}</div></div></div>`;
-  el.querySelector('.month-grid').onclick = (e) => {
+  const grid = el.querySelector('.month-grid');
+  monthSwipe(app, el, grid);
+  grid.onclick = (e) => {
     const c = e.target.closest('[data-day]');
     if (!c) return;
     S.selDay = +c.dataset.day;

@@ -46,10 +46,10 @@ export function openSettings(app) {
       <div class="swatches" id="set-accent">${ACCENTS.map(([k, c]) => `<button data-v="${k}" style="--c:${c}" aria-label="${k}" aria-pressed="${(p.accent || 'violet') === k}"></button>`).join('')}</div></div></section>
     <section class="set-group"><h3>Dossier de l'agenda</h3>${folderHtml}</section>
     <section class="set-group"><h3>Calendriers</h3><div class="list-edit" id="set-cals">
-      ${own.map((c) => `<div class="item"><input type="color" value="${esc(c.color)}" data-cal="${esc(c.name)}" aria-label="Couleur de ${esc(c.title)}"><span style="flex:1">${esc(c.title)} <small class="note">${c.count} élément(s)</small></span></div>`).join('')}
+      ${own.map((c) => `<div class="item"><input type="color" value="${esc(c.color)}" data-cal="${esc(c.name)}" aria-label="Couleur de ${esc(c.title)}"><span style="flex:1">${esc(c.title)} <small class="note">${c.count} élément(s)</small></span>${showToggle(app, c)}</div>`).join('')}
       </div><form class="field-row" id="set-newcal" style="margin-top:8px"><input class="input grow" name="n" placeholder="Nouveau calendrier (ex. Travail)"><input type="color" name="c" value="#2f7cf6" aria-label="Couleur"><button class="btn">Ajouter</button></form></section>
     <section class="set-group"><h3>Abonnements (lecture seule)</h3><div class="list-edit">
-      ${subs.map((c) => `<div class="item"><i class="swatch" style="width:12px;height:12px;border-radius:4px;background:${esc(c.color)}"></i><span style="flex:1;min-width:0;overflow:hidden;text-overflow:ellipsis">${esc(c.title)} <small class="note">${esc(c.url || '')}</small></span></div>`).join('') || '<p class="note" style="margin:0">Aucun. Ajoutez l’URL d’un calendrier .ics (webcal://… ou https://…).</p>'}
+      ${subs.map((c) => `<div class="item"><i class="swatch" style="width:12px;height:12px;border-radius:4px;background:${esc(c.color)}"></i><span style="flex:1;min-width:0;overflow:hidden;text-overflow:ellipsis">${esc(c.title)} <small class="note">${esc(c.url || '')}</small></span>${showToggle(app, c)}</div>`).join('') || '<p class="note" style="margin:0">Aucun. Ajoutez l’URL d’un calendrier .ics (webcal://… ou https://…).</p>'}
       </div><form class="field-row" id="set-newsub" style="margin-top:8px"><input class="input" name="n" placeholder="Nom" style="width:120px"><input class="input grow" name="u" placeholder="https://… ou webcal://…"><button class="btn">S’abonner</button></form>
       ${subs.length ? `<button class="btn" data-subs style="margin-top:8px">${icon('refresh')}Actualiser maintenant</button>` : ''}</section>
     <section class="set-group"><h3>Rappels</h3><p class="note" style="margin:0 0 8px">${esc(reminderText(app))}</p><button class="btn" data-test>${icon('bell')}Tester une notification</button></section>
@@ -74,6 +74,15 @@ export function openSettings(app) {
     app.applyTheme();
     el.querySelectorAll('#set-accent button').forEach((x) => x.setAttribute('aria-pressed', x === b));
   };
+  el.querySelectorAll('[data-show]').forEach((inp) => {
+    inp.onchange = () => {
+      const set = new Set(app.prefs.hiddenCals || []);
+      inp.checked ? set.delete(inp.dataset.show) : set.add(inp.dataset.show);
+      app.prefs.hiddenCals = [...set];
+      app.savePrefs();
+      app.applyCalendarFilter();
+    };
+  });
   el.querySelectorAll('#set-cals input[type=color]').forEach((inp) => {
     inp.onchange = () => app.act('calendar_save', { name: inp.dataset.cal, fields: { color: inp.value } }, 'Couleur modifiée');
   });
@@ -113,6 +122,12 @@ export function openSettings(app) {
     chooseFolder(app);
   });
   el.querySelector('[data-perm]')?.addEventListener('click', () => android().requestStorageAccess());
+}
+
+/** Interrupteur « afficher » d'un calendrier (masquage local, propre à cet appareil). */
+function showToggle(app, c) {
+  const on = !(app.prefs.hiddenCals || []).includes(c.name);
+  return `<label class="toggle" title="Afficher dans l'agenda"><input type="checkbox" data-show="${esc(c.name)}" ${on ? 'checked' : ''} aria-label="Afficher ${esc(c.title)}"></label>`;
 }
 
 function reminderText(app) {
@@ -216,13 +231,13 @@ export async function updateSubscriptions(app) {
 export function showShortcuts() {
   dialog('Raccourcis et syntaxe', `
     <section class="set-group"><h3>Clavier</h3><table style="width:100%;font-size:13px;border-collapse:collapse">
-      ${[['N', 'nouvel élément (langage naturel)'], ['Ctrl K ou /', 'rechercher, créer, commandes'], ['T', "aujourd'hui"], ['← → ou J K', 'période précédente / suivante'], ['D S M X', 'vues Jour, Semaine, Mois, Tâches'], ['Ctrl Z / Ctrl ⇧ Z', 'annuler / rétablir'], ['Tab (palette)', 'événement ⇄ tâche'], ['Ctrl Entrée (fiche)', 'enregistrer']]
+      ${[['N', 'nouvel élément (langage naturel)'], ['Ctrl K ou /', 'rechercher, créer, commandes'], ['T', "aujourd'hui"], ['← → ou J K', 'période précédente / suivante'], ['P 3 S M X', 'vues Planning, 3 jours, Semaine, Mois, Tâches'], ['Ctrl Z / Ctrl ⇧ Z', 'annuler / rétablir'], ['Tab (palette)', 'événement ⇄ tâche'], ['Ctrl Entrée (fiche)', 'enregistrer']]
         .map(([k, d]) => `<tr><td style="padding:5px 0"><span class="kbd">${k}</span></td><td>${d}</td></tr>`).join('')}</table></section>
     <section class="set-group"><h3>Saisie naturelle</h3><p class="note" style="margin:0;line-height:1.8">
       « Dentiste vendredi 14h-15h @Cabinet #santé »<br>« Sport tous les mardis 18h30 pendant 1h30 »<br>« Rapport demain !haute »<br>
       « Vacances du 20 au 24 octobre » · « Club le premier mardi du mois 20h » · « Loyer tous les 5 du mois »<br>
       <b>@</b>lieu · <b>#</b>mot-clé · <b>!</b>haute/basse · <b>+</b>calendrier · « rappel 15min » · « jusqu'au 19 décembre » · « 5 fois »</p></section>
-    <section class="set-group"><h3>Souris et doigt</h3><p class="note" style="margin:0">Glisser un événement pour le déplacer, tirer son bord bas pour changer la durée, sélectionner un créneau vide pour créer. Au doigt : appui long puis glisser.</p></section>`);
+    <section class="set-group"><h3>Souris et doigt</h3><p class="note" style="margin:0">Glisser un événement pour le déplacer, tirer son bord bas pour changer la durée, sélectionner un créneau vide pour créer. Au doigt : appui long sur un événement puis glisser ; un appui sur une case vide propose « + Nouveau ». Balayer à gauche ou à droite change de période (ou de colonne dans Tâches) ; pour changer le statut d'une tâche, appui long puis la déposer sur un onglet.</p></section>`);
 }
 
 // ------------------------------------------------------------ dossier

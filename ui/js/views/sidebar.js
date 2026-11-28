@@ -3,16 +3,18 @@ import { esc, todayN, monthStart, weekStart, addMonths, ymd, dayOf, MONTHS, DAYS
 
 let miniMonth = null;
 
-export function renderMini(app, el) {
+/** Mini-calendrier (barre latérale, ou fenêtre sous le titre : `onPick` la referme). */
+export function renderMini(app, el, onPick = null) {
   const S = app.state;
-  if (miniMonth === null || S.view === 'month') miniMonth = monthStart(S.cursor);
+  if (miniMonth === null || S.view === 'month' || (onPick && !el.dataset.open)) miniMonth = monthStart(S.cursor);
+  if (onPick) el.dataset.open = '1';
   const ms = miniMonth;
   const start = weekStart(ms);
   const { y, m } = ymd(ms);
   const today = todayN();
   const busy = new Set(S.events.map((e) => dayOf(e.start)));
   const selA = S.view === 'week' ? weekStart(S.cursor) : S.cursor;
-  const selB = S.view === 'week' ? selA + 6 : S.cursor;
+  const selB = S.view === 'week' ? selA + 6 : S.view === 'days3' ? selA + 2 : S.cursor;
   let cells = DAYS_1.map((d) => `<div class="dow">${d}</div>`).join('');
   for (let i = 0; i < 42; i++) {
     const n = start + i;
@@ -27,14 +29,26 @@ export function renderMini(app, el) {
     const nav = e.target.closest('[data-mini]');
     if (nav) {
       miniMonth = addMonths(miniMonth, +nav.dataset.mini);
-      renderMini(app, el);
+      renderMini(app, el, onPick);
       return;
     }
     const d = e.target.closest('[data-day]');
-    if (d) {
-      if (S.view === 'tasks' || S.view === 'agenda') S.view = 'week';
-      app.go(+d.dataset.day);
+    if (!d) return;
+    const n = +d.dataset.day;
+    if (onPick) {
+      delete el.dataset.open;
+      onPick();
     }
+    if (S.view === 'agenda') {
+      const g = document.querySelector(`#view .day-group[data-day="${n}"]`);
+      if (g) return g.scrollIntoView({ block: 'start', behavior: 'smooth' });
+    }
+    if (S.view === 'tasks' || S.view === 'agenda') {
+      S.cursor = n;
+      S.selDay = n;
+      return app.setView('days3');
+    }
+    app.go(n);
   };
 }
 

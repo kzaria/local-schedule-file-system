@@ -110,5 +110,7 @@ export function h(html) {
   return t.content.firstElementChild;
 }
 
-export const isNarrow = () => matchMedia('(max-width: 860px)').matches;
+/** Disposition « téléphone » : étroit, ou téléphone tenu en paysage (même requête que dans app.css). */
+export const COMPACT = '(max-width: 860px), (max-height: 520px) and (pointer: coarse)';
+export const isNarrow = () => matchMedia(COMPACT).matches;
 export const isTouch = () => matchMedia('(pointer: coarse)').matches;

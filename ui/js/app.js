@@ -1,8 +1,8 @@
 // Point d'entrée de l'interface.
 import { call, host, ApiError } from './api.js';
-import { $, $$, esc, icon, todayN, weekStart, monthStart, addMonths, ymd, ds, MONTHS, MONTHS_SHORT, isNarrow, cap, h, nowMin, hm } from './util.js';
+import { $, $$, esc, icon, todayN, weekStart, monthStart, addMonths, ymd, ds, MONTHS, MONTHS_SHORT, isNarrow, cap, h, nowMin } from './util.js';
 import { renderMonth } from './views/month.js';
-import { renderWeek } from './views/week.js';
+import { renderWeek, firstDay, colsOf } from './views/week.js';
 import { renderAgenda } from './views/agenda.js';
 import { renderTasks } from './views/tasks.js';
 import { renderMini, renderCalendars } from './views/sidebar.js';
@@ -43,7 +43,8 @@ export const app = {
   host,
 };
 const S = app.state;
-S.view = app.prefs.view || (isNarrow() ? 'agenda' : 'week');
+const VIEWS = ['agenda', 'days3', 'week', 'month', 'tasks'];
+S.view = VIEWS.includes(app.prefs.view) ? app.prefs.view : isNarrow() ? 'days3' : 'week';
 
 app.savePrefs = () => {
   try {
@@ -224,10 +225,12 @@ function range() {
       const s = weekStart(monthStart(c));
       return [s, s + 42];
     }
-    case 'week': {
-      if (isNarrow()) return [c - 1, c + 4];
-      const s = weekStart(c);
-      return [s, s + 7];
+    case 'week':
+    case 'days3': {
+      // trois pages : précédente, actuelle, suivante (balayage sans attente)
+      const n = colsOf(S.view);
+      const s = firstDay(S.view, c);
+      return [s - n, s + 2 * n];
     }
     case 'agenda':
       return [todayN(), todayN() + S.agendaDays];
@@ -237,9 +240,20 @@ function range() {
 }
 app.range = range;
 
+// Défilement en cours : un rendu reconstruit le DOM et couperait l'élan du doigt.
+// Les mises à jour d'arrière-plan attendent donc la fin du défilement.
+let lastScroll = 0;
+document.addEventListener('scroll', () => (lastScroll = performance.now()), { capture: true, passive: true });
+const scrollIdle = async () => {
+  while (performance.now() - lastScroll < 350 || document.body.dataset.swiping || document.body.dataset.dragging) {
+    await new Promise((r) => setTimeout(r, 120));
+  }
+};
+
 let refreshing = null;
 app.refresh = async (opts = {}) => {
   if (!S.info) return;
+  if (opts.background) await scrollIdle();
   const run = async () => {
     const [a, b] = range();
     const needDone = S.view === 'tasks';
@@ -268,47 +282,62 @@ app.refresh = async (opts = {}) => {
 };
 
 // ------------------------------------------------------------ rendu
+/** Titre = le mois seulement (les dates sont déjà sur chaque colonne) ; l'année si ce n'est pas l'année en cours. */
+export function monthTitle(a, b = a) {
+  const A = ymd(a);
+  const B = ymd(b);
+  const yr = (y) => (y !== ymd(todayN()).y ? ` <em>${y}</em>` : '');
+  if (A.m === B.m && A.y === B.y) return `${cap(MONTHS[A.m - 1])}${yr(A.y)}`;
+  if (A.y === B.y) return `${cap(MONTHS_SHORT[A.m - 1])} – ${MONTHS_SHORT[B.m - 1]}${yr(B.y)}`;
+  return `${cap(MONTHS_SHORT[A.m - 1])}${yr(A.y)} – ${MONTHS_SHORT[B.m - 1]}${yr(B.y)}`;
+}
 function title() {
   const c = S.cursor;
-  const { y, m } = ymd(c);
   switch (S.view) {
     case 'month':
-      return `${cap(MONTHS[m - 1])} <em>${y}</em>`;
-    case 'week': {
-      const a = isNarrow() ? c : weekStart(c);
-      const b = a + (isNarrow() ? 3 : 7);
-      const A = ymd(a);
-      const B = ymd(b - 1);
-      if (isNarrow()) return A.m === B.m ? `${A.d} – ${B.d} ${MONTHS_SHORT[A.m - 1]}` : `${A.d} ${MONTHS_SHORT[A.m - 1]} – ${B.d} ${MONTHS_SHORT[B.m - 1]}`;
-      if (A.m === B.m) return `${A.d} – ${B.d} ${MONTHS[A.m - 1]} <em>${A.y}</em>`;
-      return `${A.d} ${MONTHS_SHORT[A.m - 1]} – ${B.d} ${MONTHS_SHORT[B.m - 1]} <em>${B.y}</em>`;
+      return monthTitle(c);
+    case 'week':
+    case 'days3': {
+      const a = firstDay(S.view, c);
+      return monthTitle(a, a + colsOf(S.view) - 1);
     }
     case 'agenda':
-      return "Aujourd'hui";
+      return monthTitle(S.agendaTop ?? todayN());
     case 'tasks':
       return 'Tâches';
   }
   return 'Agenda';
 }
+app.monthTitle = monthTitle;
+app.setTitle = (html) => {
+  const t = $('#title .t');
+  if (t && t.innerHTML !== html) t.innerHTML = html;
+};
 
 app.render = () => {
   if (!S.info) return;
   const view = $('#view');
   S.lastDayRendered = todayN();
-  $('#title').innerHTML = title();
+  app.setTitle(title());
+  $('#title').disabled = S.view === 'tasks';
   for (const b of $$('[data-view]')) {
     const on = b.dataset.view === S.view;
     b.setAttribute(b.closest('.segmented') ? 'aria-pressed' : 'aria-current', on);
   }
   $('#arrows').style.visibility = S.view === 'agenda' || S.view === 'tasks' ? 'hidden' : '';
-  $('#today-btn').hidden = S.view === 'tasks' || S.view === 'agenda';
+  $('#today-btn').hidden = S.view === 'tasks';
+  $('#today-num').textContent = ymd(todayN()).d;
   const open = S.tasks.filter((t) => t.status !== 'done' && t.status !== 'cancelled').length;
-  $('#task-count').textContent = open || '';
-  const keepScroll = view.dataset.view === S.view ? view.firstElementChild?.querySelector?.('.week-body, .agenda, .cards') : null;
+  for (const c of $$('.task-count')) c.textContent = open || '';
+  const sameView = view.dataset.view === S.view;
+  const keepScroll = sameView ? view.firstElementChild?.querySelector?.('.week-body, .agenda, .cards') : null;
   view.dataset.view = S.view;
-  ({ month: renderMonth, week: renderWeek, agenda: renderAgenda, tasks: renderTasks })[S.view](app, view, keepScroll);
-  renderMini(app, $('#mini'));
-  renderCalendars(app, $('#cal-list'));
+  view.slide = null;
+  ({ month: renderMonth, week: renderWeek, days3: renderWeek, agenda: renderAgenda, tasks: renderTasks })[S.view](app, view, keepScroll);
+  if (!isNarrow()) {
+    renderMini(app, $('#mini'));
+    renderCalendars(app, $('#cal-list'));
+  }
 };
 
 /** Mise à jour légère chaque minute sans reconstruire le DOM de toute la vue. */
@@ -317,21 +346,14 @@ function tickNow() {
   const today = todayN();
   if (today !== S.lastDayRendered) {
     S.cachedMetaVersion = -1;
-    app.refresh({ full: true });
+    app.refresh({ full: true, background: true });
     return;
   }
-  if (S.view === 'week') {
-    const m = nowMin();
-    const top = `calc(var(--hour) * ${m / 60})`;
+  if (S.view === 'week' || S.view === 'days3') {
     const line = $('.now-line');
-    if (line) line.style.top = top;
-    const badge = $('.now-badge');
-    if (badge) {
-      badge.style.top = top;
-      badge.textContent = hm(m);
-    }
+    if (line) line.style.top = `calc(var(--hour) * ${nowMin() / 60})`;
   } else if (S.view === 'agenda') {
-    app.render();
+    scrollIdle().then(() => app.render());
   }
 }
 
@@ -341,17 +363,43 @@ app.setView = (v) => {
   app.prefs.view = v;
   app.savePrefs();
   $('#view').dataset.view = '';
-  closeSidebar();
+  closeMini();
   return app.refresh();
 };
-app.go = (n) => {
+/** Aller au jour n. `instant` : rendre tout de suite avec les données déjà chargées (pages voisines), puis actualiser. */
+app.go = (n, opts = {}) => {
   S.cursor = n;
   S.selDay = n;
+  if (opts.instant) app.render();
   return app.refresh();
 };
 app.step = (k) => {
-  if (S.view === 'month') app.go(addMonths(S.cursor, k));
-  else if (S.view === 'week') app.go(S.cursor + k * (isNarrow() ? 3 : 7));
+  const v = $('#view');
+  const go = () => {
+    if (S.view === 'month') app.go(addMonths(S.cursor, k));
+    else if (S.view === 'week' || S.view === 'days3') app.go(S.cursor + k * colsOf(S.view), { instant: true });
+  };
+  if (v.slide) v.slide(k);
+  else go();
+};
+/** Animation des pistes de la grille horaire vers la page voisine (flèches, clavier, molette). */
+app.slideTracks = (box, vp, dir, then) => {
+  const tracks = [...box.querySelectorAll('.track')];
+  if (matchMedia('(prefers-reduced-motion: reduce)').matches || !vp.clientWidth) return then();
+  const w = vp.clientWidth;
+  for (const t of tracks) {
+    t.style.transition = 'transform 200ms cubic-bezier(.2,.8,.2,1)';
+    t.style.transform = `translate3d(${(-1 - dir) * w}px,0,0)`;
+  }
+  setTimeout(then, 200);
+};
+app.today = () => {
+  if (S.view === 'agenda') {
+    const a = $('#view .agenda');
+    if (a) a.scrollTo({ top: 0, behavior: 'smooth' });
+    return;
+  }
+  app.go(todayN());
 };
 app.openEditor = (item) => openEditor(app, item);
 app.openNew = (defaults) => openNew(app, defaults);
@@ -367,7 +415,7 @@ async function watchLoop() {
         const external = S.version !== 0 && local.busy === 0 && Date.now() > local.until;
         S.version = r.version;
         S.cachedMetaVersion = -1;
-        await app.refresh({ full: true });
+        await app.refresh({ full: true, background: true });
         scheduleReminders(app);
         if (external && document.visibilityState === 'visible') app.toast('Agenda mis à jour (modification externe)');
       }
@@ -389,18 +437,26 @@ function showConflicts(n) {
 }
 app.showConflicts = showConflicts;
 
-// ------------------------------------------------------------ barre latérale mobile
-function closeSidebar() {
-  $('#sidebar').classList.remove('open');
-  $('.side-scrim')?.remove();
+// ------------------------------------------------------------ mini-calendrier sous le titre
+function closeMini() {
+  const p = $('#mini-pop');
+  if (!p || p.hidden) return false;
+  p.hidden = true;
+  delete p.dataset.open;
+  $('#title').setAttribute('aria-expanded', 'false');
+  return true;
 }
-function openSidebar() {
-  const sb = $('#sidebar');
-  sb.classList.add('open');
-  const scrim = h('<div class="overlay side-scrim" style="z-index:44;padding:0"></div>');
-  scrim.onclick = closeSidebar;
-  document.body.append(scrim);
+function toggleMini() {
+  const p = $('#mini-pop');
+  if (!p.hidden) return closeMini();
+  renderMini(app, p, () => closeMini());
+  p.hidden = false;
+  $('#title').setAttribute('aria-expanded', 'true');
 }
+app.closeMini = closeMini;
+document.addEventListener('pointerdown', (e) => {
+  if (!e.target.closest('#mini-pop, #title')) closeMini();
+});
 
 // Bouton Retour Android : ferme modale / fiche / menu latéral avant de quitter.
 window.__agendaHandleBack = () => {
@@ -409,10 +465,7 @@ window.__agendaHandleBack = () => {
     document.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true }));
     return true;
   }
-  if ($('#sidebar')?.classList.contains('open')) {
-    closeSidebar();
-    return true;
-  }
+  if (closeMini()) return true;
   return false;
 };
 
@@ -428,18 +481,18 @@ document.addEventListener('click', (e) => {
     case 'next':
       return app.step(1);
     case 'today':
-      return app.go(todayN());
+      return app.today();
     case 'palette':
       return app.openPalette('search');
     case 'new':
       return app.openPalette('create');
     case 'settings':
-      closeSidebar();
+      closeMini();
       return openSettings(app);
     case 'theme':
       return app.toggleTheme();
-    case 'menu':
-      return openSidebar();
+    case 'mini':
+      return toggleMini();
   }
 });
 
@@ -463,54 +516,41 @@ document.addEventListener('keydown', (e) => {
   }
   if (mod || e.altKey) return;
   const k = e.key;
+  if (k === 'Escape' && closeMini()) return;
   if (k === 'n' || k === 'N') {
     e.preventDefault();
     app.openPalette('create');
   } else if (k === '/') {
     e.preventDefault();
     app.openPalette('search');
-  } else if (k === 't') app.go(todayN());
+  } else if (k === 't') app.today();
   else if (k === 'j' || k === 'ArrowRight') app.step(1);
   else if (k === 'k' || k === 'ArrowLeft') app.step(-1);
   else if (k === 'm') app.setView('month');
   else if (k === 's' || k === 'w') app.setView('week');
-  else if (k === 'a' || k === 'd') app.setView('agenda');
+  else if (k === '3') app.setView('days3');
+  else if (k === 'a' || k === 'p') app.setView('agenda');
   else if (k === 'x') app.setView('tasks');
   else if (k === '?') app.openPalette('search', '>');
 });
 
-// balayage horizontal pour changer de période (mobile)
-(() => {
-  let sx = 0;
-  let sy = 0;
-  let st = 0;
-  const v = $('#view');
-  v.addEventListener('touchstart', (e) => {
-    const t = e.touches[0];
-    sx = t.clientX;
-    sy = t.clientY;
-    st = Date.now();
-  }, { passive: true });
-  v.addEventListener('touchend', (e) => {
-    const t = e.changedTouches[0];
-    const dx = t.clientX - sx;
-    const dy = t.clientY - sy;
-    if (Date.now() - st < 500 && Math.abs(dx) > 70 && Math.abs(dy) < 45 && (S.view === 'month' || S.view === 'week')) {
-      if (e.target.closest('.ev, .chip, .tcard')) return;
-      app.step(dx < 0 ? 1 : -1);
-    }
-  }, { passive: true });
-})();
-
+// Rotation ou redimensionnement : re-rendre seulement si la disposition change
+// (téléphone ↔ grand écran) ou si la largeur change (colonnes, onglets).
+let lastLayout = `${isNarrow()}|${innerWidth}`;
 window.addEventListener('resize', () => {
   clearTimeout(window.__rz);
-  window.__rz = setTimeout(() => app.refresh(), 150);
+  window.__rz = setTimeout(() => {
+    const now = `${isNarrow()}|${innerWidth}`;
+    if (now === lastLayout) return;
+    lastLayout = now;
+    app.refresh();
+  }, 150);
 });
 setInterval(tickNow, 60000);
 document.addEventListener('visibilitychange', () => {
   if (document.visibilityState === 'visible' && S.info) {
     S.cachedMetaVersion = -1;
-    app.refresh({ full: true });
+    app.refresh({ full: true, background: true });
     scheduleReminders(app);
   }
 });

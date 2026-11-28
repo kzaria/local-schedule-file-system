@@ -1,9 +1,8 @@
-Inter — SIL Open Font License 1.1 — https://github.com/rsms/inter
-Instrument Serif — SIL Open Font License 1.1 — https://github.com/Instrument/instrument-serif
+Roboto (variable, axe wght) — SIL Open Font License 1.1 — https://github.com/googlefonts/roboto-classic
 
-Fichiers issus des paquets @fontsource (sous-ensemble latin).
+Fichiers issus du paquet @fontsource-variable/roboto 5.3.0 (sous-ensembles latin et latin-ext).
 
-Copyright 2016 The Inter Project Authors (https://github.com/rsms/inter) Inter-Italic[opsz,wght].ttf: Copyright 2016 The Inter Project Authors (https://github.com/rsms/inter)
+Copyright 2011 The Roboto Project Authors (https://github.com/googlefonts/roboto-classic)
 
 This Font Software is licensed under the SIL Open Font License, Version 1.1.
 This license is copied below, and is also available with a FAQ at:

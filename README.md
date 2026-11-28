@@ -43,7 +43,7 @@ Guide pas à pas par plateforme : [INSTALLER.md](INSTALLER.md).
 
 ![Vue semaine](docs/captures/capture-semaine.png)
 
-| Mois | Aujourd'hui | Tâches |
+| Mois | Planning | Tâches |
 |---|---|---|
 | ![Mois](docs/captures/capture-mois.png) | ![Jour](docs/captures/capture-jour.png) | ![Tâches](docs/captures/capture-taches.png) |
 
@@ -200,4 +200,4 @@ cd e2e && npm ci && npx playwright install chromium && npx playwright test
 
 ## Licence
 
-[MIT](LICENSE-MIT). Polices embarquées : Inter et Instrument Serif, SIL Open Font License 1.1 ([`ui/fonts/LICENCES.txt`](ui/fonts/LICENCES.txt)).
+[MIT](LICENSE-MIT). Police embarquée : Roboto, SIL Open Font License 1.1 ([`ui/fonts/LICENCES.txt`](ui/fonts/LICENCES.txt)).

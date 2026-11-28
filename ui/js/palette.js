@@ -6,9 +6,10 @@ const fold = (s) => s.normalize('NFD').replace(/[̀-ͯ]/g, '').toLowerCase();
 
 function commands(app) {
   const c = [
-    ['today', "Aller à aujourd'hui", 'T', () => app.go(todayN())],
-    ['today', 'Vue Jour (aujourd’hui)', 'D', () => app.setView('agenda')],
-    ['week', 'Vue Semaine', 'S', () => app.setView('week')],
+    ['today', "Aller à aujourd'hui", 'T', () => app.today()],
+    ['list', 'Vue Planning', 'P', () => app.setView('agenda')],
+    ['days3', 'Vue 3 jours', '3', () => app.setView('days3')],
+    ['week7', 'Vue Semaine', 'S', () => app.setView('week')],
     ['month', 'Vue Mois', 'M', () => app.setView('month')],
     ['tasks', 'Vue Tâches', 'X', () => app.setView('tasks')],
     ['moon', 'Basculer thème clair / sombre', '', () => app.toggleTheme()],
