@@ -123,6 +123,24 @@ test.describe('bureau', () => {
     expect(hit.when.endsWith('16:00')).toBeTruthy();
   });
 
+  test('changer de semaine : flèche clavier et pavé tactile (un pas par geste)', async ({ page }) => {
+    await open(page, 'week');
+    const first = () => page.evaluate(() => +document.querySelectorAll('.week-head .h[data-day]')[7].dataset.day);
+    const d0 = await first();
+    await page.keyboard.press('ArrowRight');
+    await expect.poll(first).toBe(d0 + 7);
+    await page.keyboard.press('ArrowLeft');
+    await expect.poll(first).toBe(d0);
+    // un geste horizontal avec inertie : 30 événements rapprochés → une seule semaine
+    await page.mouse.move(800, 500);
+    for (let i = 0; i < 30; i++) {
+      await page.mouse.wheel(40, 0);
+      await page.waitForTimeout(20);
+    }
+    await page.waitForTimeout(500);
+    expect(await first()).toBe(d0 + 7);
+  });
+
   test('recherche insensible aux accents', async ({ page }) => {
     await open(page, 'week');
     await page.keyboard.press('Control+k');

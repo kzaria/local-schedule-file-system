@@ -11,6 +11,24 @@ import { swipe } from '../swipe.js';
 import { span } from './month.js';
 
 const SNAP = 15;
+
+// Pavé tactile : un geste horizontal = une page, même avec l'inertie (on attend un
+// temps calme). L'état vit hors du rendu : la grille est reconstruite après chaque page.
+const wheel = { x: 0, last: 0, armed: true };
+function onWheel(app, e) {
+  const now = performance.now();
+  if (now - wheel.last > 250) {
+    wheel.armed = true;
+    wheel.x = 0;
+  }
+  wheel.last = now;
+  if (!wheel.armed || Math.abs(e.deltaX) <= Math.abs(e.deltaY)) return;
+  wheel.x += e.deltaX;
+  if (Math.abs(wheel.x) > 50) {
+    wheel.armed = false;
+    app.step(Math.sign(wheel.x));
+  }
+}
 const SLOTS = '<div class="slots" aria-hidden="true">' + '<i></i>'.repeat(24) + '</div>';
 
 /** Numéro de semaine ISO-8601 pour un numéro de jour. */
@@ -179,20 +197,7 @@ export function renderWeek(app, el, keep) {
     commit: (dir) => app.go(S.cursor + dir * ncol, { instant: true }),
   });
   el.slide = (dir) => app.slideTracks(box, vp, dir, () => app.go(S.cursor + dir * ncol, { instant: true }));
-  let wheelX = 0;
-  let wheelT = 0;
-  box.addEventListener('wheel', (e) => {
-    if (Math.abs(e.deltaX) <= Math.abs(e.deltaY)) return;
-    e.preventDefault();
-    if (Date.now() - wheelT < 450) return;
-    wheelX += e.deltaX;
-    if (Math.abs(wheelX) > 60) {
-      wheelT = Date.now();
-      const dir = Math.sign(wheelX);
-      wheelX = 0;
-      app.step(dir);
-    }
-  }, { passive: false });
+  box.addEventListener('wheel', (e) => onWheel(app, e), { passive: true });
 
   el.querySelector('.week-head .track').onclick = (e) => {
     const hd = e.target.closest('[data-day]');
