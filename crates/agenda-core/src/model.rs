@@ -457,6 +457,10 @@ impl Event {
 
     /// Score de recherche sans allocation de chaîne concaténée.
     pub fn search_score(&self, q: &crate::search::Query, buf: &mut String) -> u32 {
+        self.search_score_fuzzy(q, buf, false)
+    }
+
+    pub fn search_score_fuzzy(&self, q: &crate::search::Query, buf: &mut String, fuzzy: bool) -> u32 {
         let mut fields: [&str; 16] = [""; 16];
         let mut n = 0usize;
         if let Some(l) = self.location.as_deref() {
@@ -487,7 +491,7 @@ impl Event {
             n += 1;
         }
         if self.tags.len() + 5 <= fields.len() && self.links().is_empty() {
-            q.score_with_buf(&self.title, &fields[..n], buf)
+            q.score_with_buf_fuzzy(&self.title, &fields[..n], buf, fuzzy)
         } else {
             let mut v: Vec<&str> = Vec::with_capacity(self.tags.len() + self.links().len() + 5);
             if let Some(l) = self.location.as_deref() {
@@ -511,7 +515,7 @@ impl Event {
             if !self.body.is_empty() {
                 v.push(&self.body);
             }
-            q.score_with_buf(&self.title, &v, buf)
+            q.score_with_buf_fuzzy(&self.title, &v, buf, fuzzy)
         }
     }
 }
@@ -765,6 +769,10 @@ impl Task {
     }
 
     pub fn search_score(&self, q: &crate::search::Query, buf: &mut String) -> u32 {
+        self.search_score_fuzzy(q, buf, false)
+    }
+
+    pub fn search_score_fuzzy(&self, q: &crate::search::Query, buf: &mut String, fuzzy: bool) -> u32 {
         let mut fields: [&str; 16] = [""; 16];
         let mut n = 0usize;
         if let Some(c) = self.calendar.as_deref() {
@@ -791,7 +799,7 @@ impl Task {
             n += 1;
         }
         if self.tags.len() + 4 <= fields.len() && self.links().is_empty() {
-            q.score_with_buf(&self.title, &fields[..n], buf)
+            q.score_with_buf_fuzzy(&self.title, &fields[..n], buf, fuzzy)
         } else {
             let mut v: Vec<&str> = Vec::with_capacity(self.tags.len() + self.links().len() + 4);
             if let Some(c) = self.calendar.as_deref() {
@@ -812,7 +820,7 @@ impl Task {
             if !self.body.is_empty() {
                 v.push(&self.body);
             }
-            q.score_with_buf(&self.title, &v, buf)
+            q.score_with_buf_fuzzy(&self.title, &v, buf, fuzzy)
         }
     }
 

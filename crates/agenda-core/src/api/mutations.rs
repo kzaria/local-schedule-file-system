@@ -91,6 +91,16 @@ fn update_in(st: &mut Store, p: &Json, op: &mut Op) -> R {
 
 pub(crate) fn update(st: &mut Store, p: &Json) -> R {
     let id = s(p, "id")?;
+    if p.get("dry_run").as_bool().unwrap_or(false) {
+        if id.starts_with("sub:") {
+            return Err("abonnement en lecture seule".into());
+        }
+        check_id(id)?;
+        if !st.items.contains_key(id) {
+            return Err(format!("{id} : introuvable"));
+        }
+        return Ok(Json::obj().set("dry_run", true).set("id", id).set("fields", p.get("fields").clone()));
+    }
     let title = st.items.get(id).map(|i| match &i.kind {
         Kind::Event(e) => e.title.as_ref().to_string(),
         Kind::Task(t) => t.title.as_ref().to_string(),
@@ -123,6 +133,17 @@ fn delete_in(st: &mut Store, p: &Json, op: &mut Op) -> R {
 
 pub(crate) fn delete(st: &mut Store, p: &Json) -> R {
     let id = s(p, "id")?;
+    if p.get("dry_run").as_bool().unwrap_or(false) {
+        if id.starts_with("sub:") {
+            return Err("abonnement en lecture seule".into());
+        }
+        check_id(id)?;
+        if !st.items.contains_key(id) {
+            return Err(format!("{id} : introuvable"));
+        }
+        let action = if p.get("occurrence").as_str().is_some() { "except" } else { "trash" };
+        return Ok(Json::obj().set("dry_run", true).set("id", id).set("action", action));
+    }
     let label = if p.get("occurrence").as_str().is_some() {
         let title = st.event(id).map(|e| e.title.as_ref()).unwrap_or(id);
         format!("supprimer une occurrence de « {title} »")
@@ -192,6 +213,38 @@ fn refile_in(st: &mut Store, p: &Json, op: &mut Op) -> R {
 
 pub(crate) fn refile(st: &mut Store, p: &Json) -> R {
     let id = s(p, "id")?;
+    if p.get("dry_run").as_bool().unwrap_or(false) {
+        if id.starts_with("sub:") {
+            return Err("abonnement en lecture seule".into());
+        }
+        check_id(id)?;
+        if !st.items.contains_key(id) {
+            return Err(format!("{id} : introuvable"));
+        }
+        let folder = p.get("folder").as_str();
+        let name = p.get("name").as_str();
+        if folder.is_none() && name.is_none() {
+            return Err("précisez « folder » et/ou « name »".into());
+        }
+        let root_dir = if id.starts_with("events/") {
+            "events"
+        } else if id.starts_with("tasks/") {
+            "tasks"
+        } else {
+            return Err("refile s'applique aux événements (events/) ou tâches (tasks/)".into());
+        };
+        let cur_folder = crate::model::folder_of_id(id);
+        let tgt_folder = folder.map(|f| f.trim().trim_matches('/')).unwrap_or(cur_folder);
+        let stem = name
+            .map(crate::model::slugify)
+            .unwrap_or_else(|| id.rsplit('/').next().unwrap_or("element").trim_end_matches(".md").to_string());
+        let new_id = if tgt_folder.is_empty() {
+            format!("{root_dir}/{stem}.md")
+        } else {
+            format!("{root_dir}/{tgt_folder}/{stem}.md")
+        };
+        return Ok(Json::obj().set("dry_run", true).set("old_id", id).set("id", new_id));
+    }
     let mut op = Op::new(&format!("classer « {id} »"));
     let r = refile_in(st, p, &mut op)?;
     Ok(done(st, op)
@@ -229,6 +282,60 @@ pub(crate) fn batch(st: &mut Store, p: &Json) -> R {
     }
     if ops.len() > 200 {
         return Err("lot trop grand (200 opérations maximum)".into());
+    }
+    if p.get("dry_run").as_bool().unwrap_or(false) {
+        let mut preview = Vec::with_capacity(ops.len());
+        for (idx, step) in ops.iter().enumerate() {
+            let method = step.get("op").as_str().or_else(|| step.get("method").as_str()).unwrap_or("");
+            match method {
+                "add" => {
+                    let parsed = crate::nlp::parse(s(step, "text")?, now_local(st));
+                    preview.push(
+                        Json::obj()
+                            .set("step", idx)
+                            .set("op", "add")
+                            .set("kind", parsed.get("kind").clone())
+                            .set("summary", parsed.get("summary").clone()),
+                    );
+                }
+                "create" => {
+                    let kind = s(step, "kind")?;
+                    if !matches!(kind, "event" | "task" | "calendar") {
+                        return Err(format!("étape {idx} (create) : type inconnu {kind:?}"));
+                    }
+                    preview.push(
+                        Json::obj()
+                            .set("step", idx)
+                            .set("op", "create")
+                            .set("kind", kind)
+                            .set("title", step.get("fields").get("title").clone()),
+                    );
+                }
+                "update" | "move" | "delete" | "task_done" | "refile" => {
+                    let id = s(step, "id")?;
+                    if !id.starts_with('$') {
+                        if id.starts_with("sub:") {
+                            return Err(format!("étape {idx} ({method}) : abonnement en lecture seule"));
+                        }
+                        check_id(id).map_err(|e| format!("étape {idx} ({method}) : {e}"))?;
+                        if !st.items.contains_key(id) {
+                            return Err(format!("étape {idx} ({method}) : {id} introuvable"));
+                        }
+                    }
+                    preview.push(Json::obj().set("step", idx).set("op", method).set("id", id));
+                }
+                "calendar_save" => {
+                    let name = s(step, "name")?;
+                    preview.push(Json::obj().set("step", idx).set("op", "calendar_save").set("name", name));
+                }
+                _ => return Err(format!("étape {idx} : opération batch non gérée : {method:?}")),
+            }
+        }
+        return Ok(Json::obj()
+            .set("dry_run", true)
+            .set("valid", true)
+            .set("count", preview.len())
+            .set("steps", preview));
     }
     let label =
         p.get("label").as_str().map(str::to_string).unwrap_or_else(|| format!("lot ({} opérations)", ops.len()));

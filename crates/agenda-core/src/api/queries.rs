@@ -1,13 +1,41 @@
 //! Requêtes en lecture seule de l'API (avec sérialisation JSON directe sur le chemin critique `list`).
 
-use crate::date::{format_duration, human_date, now_utc, Date, DateTime, When, DAY, WEEKDAYS_FR};
+use crate::date::{
+    format_duration, human_date, now_utc, parse_period, parse_relative_date, Date, DateTime, When, DAY, WEEKDAYS_FR,
+};
 use crate::json::{write_str, Json, Key};
 use crate::model::{default_color, Calendar, Event, Task};
 use crate::search::Query;
 use crate::store::{Kind, Occ, Store};
+use std::collections::BTreeMap;
 use std::fmt::Write as _;
 
 pub(crate) type R = Result<Json, String>;
+
+const KNOWN_FIELDS: [&str; 22] = [
+    "title",
+    "start",
+    "end",
+    "calendar",
+    "location",
+    "tags",
+    "repeat",
+    "except",
+    "tz",
+    "alarm",
+    "status",
+    "due",
+    "scheduled",
+    "defer",
+    "estimate",
+    "priority",
+    "done_at",
+    "duration",
+    "uid",
+    "url",
+    "parent",
+    "links",
+];
 
 pub(crate) fn s<'a>(p: &'a Json, k: &str) -> Result<&'a str, String> {
     p.get(k).as_str().filter(|x| !x.is_empty()).ok_or_else(|| format!("paramètre « {k} » manquant"))
@@ -21,6 +49,14 @@ pub(crate) fn parse_dt(v: &str) -> Result<DateTime, String> {
         Some(When::Utc(t)) => Ok(DateTime::from_secs(t)),
         None => Err(format!("date illisible : {v}")),
     }
+}
+
+/// Comme `parse_dt`, avec dates relatives (`today`, `tomorrow`, `yesterday`, `next-week`, `+7d`, `-3d`, `2026-12`…).
+pub(crate) fn parse_dt_rel(v: &str, today: Date) -> Result<DateTime, String> {
+    if let Some(d) = parse_relative_date(v, today) {
+        return Ok(d.midnight());
+    }
+    parse_dt(v)
 }
 
 pub(crate) fn date_label(d: Date, today: Date) -> String {
@@ -49,18 +85,33 @@ pub(crate) fn visible(st: &Store, cal: Option<&str>, filter: &Option<Vec<String>
 
 pub(crate) fn range(st: &Store, p: &Json, default_days: i64) -> Result<(DateTime, DateTime), String> {
     let today = now_local(st).date;
-    let from = match p.get("from").as_str() {
-        Some(f) => parse_dt(f)?,
+    let from_str = p.get("from").as_str();
+    let to_str = p.get("to").as_str();
+    let has_days = p.get("days").as_i64().is_some();
+
+    // Période nommée seule dans `from` (ex. `from: "next-week"`, `"this-month"`, `"2026-12"`)
+    if let (Some(f), None, false) = (from_str, to_str, has_days) {
+        if let Some((ps, pe)) = parse_period(f, today) {
+            return Ok((ps.midnight(), pe.midnight()));
+        }
+    }
+
+    let from = match from_str {
+        Some(f) => parse_dt_rel(f, today)?,
         None => today.midnight(),
     };
-    let to = match p.get("to").as_str() {
+    let to = match to_str {
         Some(t) => {
-            let dt = parse_dt(t)?;
-            // une date seule en borne de fin est incluse
-            if t.trim().len() == 10 {
-                dt.date.add_days(1).midnight()
+            if let Some((_, pe)) = parse_period(t, today) {
+                pe.midnight()
             } else {
-                dt
+                let dt = parse_dt_rel(t, today)?;
+                // une date seule (absolue ou relative) en borne de fin est incluse
+                if t.trim().len() == 10 || parse_relative_date(t, today).is_some() {
+                    dt.date.add_days(1).midnight()
+                } else {
+                    dt
+                }
             }
         }
         None => from.date.add_days(p.get("days").as_i64().unwrap_or(default_days)).midnight(),
@@ -72,6 +123,119 @@ pub(crate) fn range(st: &Store, p: &Json, default_days: i64) -> Result<(DateTime
         return Err("intervalle trop long (10 ans maximum)".into());
     }
     Ok((from, to))
+}
+
+/// Extrait les champs YAML personnalisés (hors clés connues) d'un fichier local.
+pub(crate) fn extra_fields_from_raw(raw: &str) -> Json {
+    let doc = crate::yaml::Doc::parse(raw);
+    let mut extra = Json::obj();
+    for k in doc.keys() {
+        if !KNOWN_FIELDS.contains(&k) {
+            extra.insert(
+                k,
+                doc.str(k).map(Json::from).unwrap_or_else(|| Json::from(doc.raw(k).unwrap_or("").trim().to_string())),
+            );
+        }
+    }
+    extra
+}
+
+/// Projette un objet JSON selon `fields` (ex. `["title","due"]`, `["all"]`, `["title","coef"]`)
+/// et supprime les valeurs vides si `omit_empty` vaut `true`.
+pub(crate) fn project_item(
+    st: &Store,
+    mut base: Json,
+    id: Option<&str>,
+    fields: &Option<Vec<String>>,
+    omit_empty: bool,
+) -> Json {
+    let Some(req) = fields else {
+        return if omit_empty { base.omit_empty() } else { base };
+    };
+    if req.is_empty() {
+        return if omit_empty { base.omit_empty() } else { base };
+    }
+    let want_all = req.iter().any(|f| f == "all" || f == "*");
+    let want_raw = req.iter().any(|f| f == "raw");
+    let local_id = id.filter(|i| !i.starts_with("sub:"));
+
+    if want_all {
+        if !want_raw && base.has("raw") {
+            if let Json::Obj(m) = &mut base {
+                m.retain(|(k, _)| k.as_ref() != "raw");
+            }
+        }
+        if let Some(lid) = local_id {
+            if !base.has("extra") || (want_raw && !base.has("raw")) {
+                if let Some(raw) = st.read_raw(lid) {
+                    if !base.has("extra") {
+                        let ex = extra_fields_from_raw(&raw);
+                        if !ex.is_empty_val() {
+                            base.insert("extra", ex);
+                        }
+                    }
+                    if want_raw && !base.has("raw") {
+                        base.insert("raw", raw);
+                    }
+                }
+            }
+        }
+        return if omit_empty { base.omit_empty() } else { base };
+    }
+
+    let needs_disk = local_id.is_some()
+        && req.iter().any(|k| k == "raw" || k == "extra" || k.starts_with("extra.") || (!base.has(k) && k != "rev"));
+    let disk_raw = if needs_disk && !base.has("raw") { local_id.and_then(|lid| st.read_raw(lid)) } else { None };
+    let disk_extra = if needs_disk && !base.has("extra") {
+        disk_raw.as_deref().or_else(|| base.get("raw").as_str()).map(extra_fields_from_raw)
+    } else {
+        None
+    };
+
+    let mut out = Json::obj();
+    for k in req {
+        let val = if k == "raw" {
+            if base.has("raw") {
+                base.get("raw").clone()
+            } else {
+                disk_raw.clone().map(Json::from).unwrap_or(Json::Null)
+            }
+        } else if k == "extra" {
+            if base.has("extra") {
+                base.get("extra").clone()
+            } else {
+                disk_extra.clone().unwrap_or_else(Json::obj)
+            }
+        } else if let Some(ek) = k.strip_prefix("extra.") {
+            let ex = if base.has("extra") { Some(base.get("extra")) } else { disk_extra.as_ref() };
+            ex.map(|e| e.get(ek).clone()).unwrap_or(Json::Null)
+        } else if base.has(k) {
+            base.get(k).clone()
+        } else if k == "rev" {
+            local_id.and_then(|lid| st.items.get(lid)).map(|i| Json::from(i.rev_string())).unwrap_or(Json::Null)
+        } else {
+            // champ YAML libre demandé directement (ex. `--fields title,coef`)
+            let ex = if base.has("extra") { Some(base.get("extra")) } else { disk_extra.as_ref() };
+            ex.map(|e| e.get(k).clone()).unwrap_or(Json::Null)
+        };
+        if !omit_empty || !val.is_empty_val() {
+            out.insert(k, val);
+        }
+    }
+    out
+}
+
+pub(crate) fn project_list(st: &Store, items: Vec<Json>, fields: &Option<Vec<String>>, omit_empty: bool) -> Vec<Json> {
+    if fields.is_none() && !omit_empty {
+        return items;
+    }
+    items
+        .into_iter()
+        .map(|it| {
+            let id = it.get("id").as_str().map(str::to_string);
+            project_item(st, it, id.as_deref(), fields, omit_empty)
+        })
+        .collect()
 }
 
 pub(crate) fn info(st: &Store) -> Json {
@@ -227,14 +391,21 @@ pub(crate) fn list_fast_json(st: &Store, p: &Json) -> Result<String, String> {
 
 pub(crate) fn list(st: &Store, p: &Json) -> R {
     let (from, to) = range(st, p, 7)?;
-    let filter = p.get("calendars").str_list();
+    let filter = p.get("calendars").str_list().or_else(|| p.get("calendar").as_str().map(|c| vec![c.to_string()]));
     let hidden = p.get("include_hidden").as_bool().unwrap_or(false);
+    let subs = p.get("include_subscriptions").as_bool().unwrap_or(true);
+    let fields = p.get("fields").str_list();
+    let omit_empty = p.get("omit_empty").as_bool().unwrap_or(false);
     let events: Vec<Json> = st
         .occurrences(from, to)
         .iter()
+        .filter(|o| subs || !o.ev.id.starts_with("sub:"))
         .filter(|o| visible(st, o.ev.calendar.as_deref(), &filter, hidden))
         .take(p.get("limit").as_i64().unwrap_or(5000).max(0) as usize)
-        .map(|o| occ_json(st, o))
+        .map(|o| {
+            let j = if fields.is_some() { occ_full_json(st, o) } else { occ_json(st, o) };
+            project_item(st, j, Some(o.ev.id.as_ref()), &fields, omit_empty)
+        })
         .collect();
     let mut out = Json::obj().set("from", from.fast_string()).set("to", to.fast_string()).set("events", events);
     if p.get("tasks").as_bool().unwrap_or(false) {
@@ -244,11 +415,66 @@ pub(crate) fn list(st: &Store, p: &Json) -> R {
             .tasks()
             .filter(|t| t.due_date().map(in_win).unwrap_or(false) || t.scheduled_date().map(in_win).unwrap_or(false))
             .filter(|t| visible(st, t.calendar.as_deref(), &filter, hidden))
-            .map(|t| t.to_json(&st.local))
+            .map(|t| project_item(st, t.to_json(&st.local), Some(t.id.as_ref()), &fields, omit_empty))
             .collect();
         out.insert("tasks", tasks);
     }
     Ok(out)
+}
+
+pub(crate) fn occ_full_json(st: &Store, o: &Occ) -> Json {
+    let e = o.ev;
+    let cal = calendar_of(st, e.calendar.as_deref());
+    let fmt = |dt: DateTime| if o.all_day { dt.date.to_string() } else { dt.fast_string() };
+    let mut j = Json::obj()
+        .set("id", e.id.as_ref())
+        .set("kind", "event")
+        .set("folder", e.folder())
+        .set("title", e.title.as_ref())
+        .set("start", fmt(o.start))
+        .set("end", fmt(o.end))
+        .set("duration", e.duration().map(format_duration))
+        .set("all_day", o.all_day)
+        .set("calendar", e.calendar.as_deref())
+        .set(
+            "color",
+            cal.map(|c| c.color.as_str()).unwrap_or_else(|| default_color(e.calendar.as_deref().unwrap_or(""))),
+        )
+        .set("location", e.location.as_deref())
+        .set("url", e.url())
+        .set("parent", e.parent())
+        .set("links", e.links().iter().map(|l| Json::from(l.as_ref())).collect::<Vec<_>>())
+        .set("tags", e.tags.iter().map(|t| Json::from(t.as_ref())).collect::<Vec<_>>())
+        .set("repeat", e.repeat.as_ref().map(|r| r.to_rule_string()))
+        .set("recurring", e.repeat.is_some())
+        .set("readonly", e.readonly || cal.map(|c| c.url.is_some()).unwrap_or(false))
+        .set("status", e.status())
+        .set("body", e.body.as_ref());
+    if let Some(k) = &o.key {
+        j.insert("occurrence", k.as_str());
+    }
+    j
+}
+
+pub(crate) fn item_json_params(st: &Store, p: &Json) -> R {
+    let id = s(p, "id")?;
+    let fields = p.get("fields").str_list();
+    let omit_empty = p.get("omit_empty").as_bool().unwrap_or(false);
+    if fields.is_none() && !omit_empty {
+        return item_json(st, id);
+    }
+    if let Some(e) = st.event(id).filter(|e| e.readonly) {
+        let base = event_json(st, e).set("rev", Json::Null).set("readonly", true);
+        return Ok(project_item(st, base, Some(id), &fields, omit_empty));
+    }
+    let it = st.items.get(id).ok_or_else(|| format!("{id} : introuvable"))?;
+    let base = match &it.kind {
+        Kind::Event(e) => event_json(st, e),
+        Kind::Task(t) => t.to_json(&st.local),
+        Kind::Invalid(m) => Json::obj().set("id", id).set("kind", "invalid").set("error", m.as_ref()),
+    };
+    let base = base.set("rev", it.rev_string()).set("readonly", false);
+    Ok(project_item(st, base, Some(id), &fields, omit_empty))
 }
 
 pub(crate) fn item_json(st: &Store, id: &str) -> R {
@@ -257,40 +483,7 @@ pub(crate) fn item_json(st: &Store, id: &str) -> R {
     }
     let it = st.items.get(id).ok_or_else(|| format!("{id} : introuvable"))?;
     let raw = st.read_raw(id).unwrap_or_default();
-    let doc = crate::yaml::Doc::parse(&raw);
-    let mut extra = Json::obj();
-    let known = [
-        "title",
-        "start",
-        "end",
-        "calendar",
-        "location",
-        "tags",
-        "repeat",
-        "except",
-        "tz",
-        "alarm",
-        "status",
-        "due",
-        "scheduled",
-        "defer",
-        "estimate",
-        "priority",
-        "done_at",
-        "duration",
-        "uid",
-        "url",
-        "parent",
-        "links",
-    ];
-    for k in doc.keys() {
-        if !known.contains(&k) {
-            extra.insert(
-                k,
-                doc.str(k).map(Json::from).unwrap_or_else(|| Json::from(doc.raw(k).unwrap_or("").trim().to_string())),
-            );
-        }
-    }
+    let extra = extra_fields_from_raw(&raw);
     let base = match &it.kind {
         Kind::Event(e) => event_json(st, e),
         Kind::Task(t) => t.to_json(&st.local),
@@ -336,11 +529,19 @@ pub(crate) fn event_json(st: &Store, e: &Event) -> Json {
 pub(crate) fn search(st: &Store, p: &Json) -> R {
     let q = Query::new(s(p, "q")?);
     let limit = p.get("limit").as_i64().unwrap_or(50).max(0) as usize;
+    let offset = p.get("offset").as_i64().unwrap_or(0).max(0) as usize;
+    let fuzzy = p.get("fuzzy").as_bool().unwrap_or(true);
+    let fields = p.get("fields").str_list();
+    let omit_empty = p.get("omit_empty").as_bool().unwrap_or(false);
     let today = now_local(st).date;
-    let mut hits: Vec<(u32, i64, Json)> = Vec::new();
+    enum Hit<'a> {
+        Ev(&'a Event),
+        Tk(&'a Task),
+    }
+    let mut hits: Vec<(u32, i64, Hit<'_>)> = Vec::new();
     let mut buf = String::with_capacity(256);
     for e in st.all_events() {
-        let sc = e.search_score(&q, &mut buf);
+        let sc = e.search_score_fuzzy(&q, &mut buf, fuzzy);
         if sc > 0 {
             let d = match e.start {
                 When::Date(d) => d,
@@ -348,38 +549,64 @@ pub(crate) fn search(st: &Store, p: &Json) -> R {
                 When::Utc(t) => st.local.to_local(t).date,
             };
             let dist = (d.days() - today.days()).abs();
-            hits.push((
-                sc,
-                dist,
-                Json::obj()
-                    .set("id", e.id.as_ref())
-                    .set("kind", "event")
-                    .set("title", e.title.as_ref())
-                    .set("when", e.start.to_file_string())
-                    .set("recurring", e.repeat.is_some())
-                    .set("calendar", e.calendar.as_deref()),
-            ));
+            hits.push((sc, dist, Hit::Ev(e)));
         }
     }
     for t in st.tasks() {
-        let sc = t.search_score(&q, &mut buf);
+        let sc = t.search_score_fuzzy(&q, &mut buf, fuzzy);
         if sc > 0 {
             let dist = t.due_date().map(|d| (d.days() - today.days()).abs()).unwrap_or(9999)
                 + if t.is_open() { 0 } else { 5000 };
-            hits.push((
-                sc,
-                dist,
-                Json::obj()
-                    .set("id", t.id.as_ref())
-                    .set("kind", "task")
-                    .set("title", t.title.as_ref())
-                    .set("when", t.due.map(|w| w.to_file_string()))
-                    .set("status", t.status),
-            ));
+            hits.push((sc, dist, Hit::Tk(t)));
         }
     }
     hits.sort_by(|a, b| b.0.cmp(&a.0).then(a.1.cmp(&b.1)));
-    Ok(Json::Arr(hits.into_iter().take(limit).map(|h| h.2).collect()))
+    let out: Vec<Json> = hits
+        .into_iter()
+        .skip(offset)
+        .take(limit)
+        .map(|(_, _, h)| match h {
+            Hit::Ev(e) => {
+                if fields.is_some() {
+                    let base =
+                        event_json(st, e).set("when", e.start.to_file_string()).set("recurring", e.repeat.is_some());
+                    project_item(st, base, Some(e.id.as_ref()), &fields, omit_empty)
+                } else {
+                    let j = Json::obj()
+                        .set("id", e.id.as_ref())
+                        .set("kind", "event")
+                        .set("title", e.title.as_ref())
+                        .set("when", e.start.to_file_string())
+                        .set("recurring", e.repeat.is_some())
+                        .set("calendar", e.calendar.as_deref());
+                    if omit_empty {
+                        j.omit_empty()
+                    } else {
+                        j
+                    }
+                }
+            }
+            Hit::Tk(t) => {
+                if fields.is_some() {
+                    let base = t.to_json(&st.local).set("when", t.due.map(|w| w.to_file_string()));
+                    project_item(st, base, Some(t.id.as_ref()), &fields, omit_empty)
+                } else {
+                    let j = Json::obj()
+                        .set("id", t.id.as_ref())
+                        .set("kind", "task")
+                        .set("title", t.title.as_ref())
+                        .set("when", t.due.map(|w| w.to_file_string()))
+                        .set("status", t.status);
+                    if omit_empty {
+                        j.omit_empty()
+                    } else {
+                        j
+                    }
+                }
+            }
+        })
+        .collect();
+    Ok(Json::Arr(out))
 }
 
 pub(crate) fn task_order(t: &Task) -> (u8, i64, u8, &str) {
@@ -465,6 +692,10 @@ pub(crate) fn tasks(st: &Store, p: &Json) -> R {
     let calendar = p.get("calendar").as_str();
     let tag = p.get("tag").as_str().map(|t| vec![t.to_string()]);
     let parent = p.get("parent").as_str();
+    let offset = p.get("offset").as_i64().unwrap_or(0).max(0) as usize;
+    let limit = p.get("limit").as_i64().map(|l| l.max(0) as usize);
+    let fields = p.get("fields").str_list();
+    let omit_empty = p.get("omit_empty").as_bool().unwrap_or(false);
     let today = now_local(st).date;
     let mut v: Vec<&Task> = st
         .tasks()
@@ -483,27 +714,55 @@ pub(crate) fn tasks(st: &Store, p: &Json) -> R {
         })
         .collect();
     v.sort_by(|a, b| task_order(a).cmp(&task_order(b)));
-    Ok(Json::Arr(v.iter().map(|t| t.to_json(&st.local)).collect()))
+    let iter = v.into_iter().skip(offset);
+    let out: Vec<Json> = match limit {
+        Some(lim) => iter
+            .take(lim)
+            .map(|t| project_item(st, t.to_json(&st.local), Some(t.id.as_ref()), &fields, omit_empty))
+            .collect(),
+        None => {
+            iter.map(|t| project_item(st, t.to_json(&st.local), Some(t.id.as_ref()), &fields, omit_empty)).collect()
+        }
+    };
+    Ok(Json::Arr(out))
 }
 
-pub(crate) fn folders(st: &Store) -> R {
-    Ok(Json::Arr(st.folders()))
+pub(crate) fn folders(st: &Store, p: &Json) -> R {
+    let fields = p.get("fields").str_list();
+    let omit_empty = p.get("omit_empty").as_bool().unwrap_or(false);
+    Ok(Json::Arr(project_list(st, st.folders(), &fields, omit_empty)))
 }
 
-fn parse_opt_date(p: &Json, k: &str) -> Result<Option<Date>, String> {
+fn parse_opt_date_bound(p: &Json, k: &str, today: Date, is_upper: bool) -> Result<Option<Date>, String> {
     match p.get(k).as_str() {
-        Some(s) if !s.trim().is_empty() => Ok(Some(parse_dt(s)?.date)),
+        Some(s) if !s.trim().is_empty() => {
+            if let Some((ps, pe)) = parse_period(s, today) {
+                return Ok(Some(if is_upper { pe.add_days(-1) } else { ps }));
+            }
+            Ok(Some(parse_dt_rel(s, today)?.date))
+        }
         _ => Ok(None),
     }
 }
 
-/// Requête composable sur les événements et les tâches : dossier, calendrier, tags, statut,
-/// priorité, parent, URL, échéances (`due`, `scheduled`, `defer`), texte et champs YAML libres (`where`).
+/// Requête composable unifiée sur les événements (y compris abonnements et occurrences développées)
+/// et les tâches : période (`from`/`to`/`days`), dossier, calendrier, tags, statut, priorité, parent,
+/// URL, échéances (`due`, `scheduled`, `defer`), texte, champs YAML libres (`where`), comptage,
+/// regroupement (`group_by`) et projection (`fields`, `omit_empty`).
 pub(crate) fn query(st: &Store, p: &Json) -> R {
     let kind_filter = p.get("kind").as_str().unwrap_or("all");
     if !matches!(kind_filter, "all" | "event" | "task") {
         return Err(format!("kind inconnu : {kind_filter} (attendu : all, event, task)"));
     }
+    let today = now_local(st).date;
+    let has_window =
+        p.get("from").as_str().is_some() || p.get("to").as_str().is_some() || p.get("days").as_i64().is_some();
+    let window = if has_window { Some(range(st, p, 7)?) } else { None };
+    let expand = p.get("expand").as_bool().unwrap_or(has_window);
+    let include_subs = p.get("include_subscriptions").as_bool().unwrap_or(true);
+    let include_hidden = p.get("include_hidden").as_bool().unwrap_or(false);
+    let fuzzy = p.get("fuzzy").as_bool().unwrap_or(false);
+
     let folder = p.get("folder").as_str();
     let calendars = p.get("calendars").str_list().or_else(|| p.get("calendar").as_str().map(|c| vec![c.to_string()]));
     let tags = p.get("tags").str_list().or_else(|| p.get("tag").as_str().map(|t| vec![t.to_string()]));
@@ -512,17 +771,21 @@ pub(crate) fn query(st: &Store, p: &Json) -> R {
     let parent = p.get("parent").as_str();
     let has_url = p.get("has_url").as_bool();
     let has_due = p.get("has_due").as_bool();
-    let due_before = parse_opt_date(p, "due_before")?;
-    let due_after = parse_opt_date(p, "due_after")?;
-    let sched_before = parse_opt_date(p, "scheduled_before")?;
-    let sched_after = parse_opt_date(p, "scheduled_after")?;
+    let due_before = parse_opt_date_bound(p, "due_before", today, true)?;
+    let due_after = parse_opt_date_bound(p, "due_after", today, false)?;
+    let sched_before = parse_opt_date_bound(p, "scheduled_before", today, true)?;
+    let sched_after = parse_opt_date_bound(p, "scheduled_after", today, false)?;
     let actionable = p.get("actionable").as_bool().unwrap_or(false);
     let include_deferred = p.get("include_deferred").as_bool().unwrap_or(!actionable);
     let q = p.get("q").as_str().filter(|s| !s.trim().is_empty()).map(Query::new);
     let where_conds = p.get("where").as_obj();
     let sort_by = p.get("sort").as_str().unwrap_or("default");
+    let offset = p.get("offset").as_i64().unwrap_or(0).max(0) as usize;
     let limit = p.get("limit").as_i64().unwrap_or(100).clamp(0, 5000) as usize;
-    let today = now_local(st).date;
+    let count_only = p.get("count_only").as_bool().unwrap_or(false);
+    let group_by = p.get("group_by").as_str();
+    let fields = p.get("fields").str_list();
+    let omit_empty = p.get("omit_empty").as_bool().unwrap_or(false);
     let mut buf = String::with_capacity(256);
 
     let mut rows: Vec<((i64, u8, String), Json)> = Vec::new();
@@ -536,64 +799,120 @@ pub(crate) fn query(st: &Store, p: &Json) -> R {
         && sched_before.is_none()
         && sched_after.is_none();
 
+    let event_matches = |e: &Event, buf: &mut String| -> bool {
+        if !include_subs && e.id.starts_with("sub:") {
+            return false;
+        }
+        if !visible(st, e.calendar.as_deref(), &calendars, include_hidden) {
+            return false;
+        }
+        if let Some(f) = folder {
+            if !folder_matches(&e.id, e.folder(), f) {
+                return false;
+            }
+        }
+        if let Some(req) = &tags {
+            if !has_all_tags(&e.tags, req) {
+                return false;
+            }
+        }
+        if let Some(sts) = &statuses {
+            if !sts.iter().any(|s| s.eq_ignore_ascii_case(e.status())) {
+                return false;
+            }
+        }
+        if let Some(pid) = parent {
+            let ok = if pid.is_empty() || pid == "none" { e.parent().is_none() } else { e.parent() == Some(pid) };
+            if !ok {
+                return false;
+            }
+        }
+        if let Some(u) = has_url {
+            if e.url().is_some() != u {
+                return false;
+            }
+        }
+        if let Some(query) = &q {
+            if e.search_score_fuzzy(query, buf, fuzzy) == 0 {
+                return false;
+            }
+        }
+        matches_where(st, &e.id, where_conds)
+    };
+
     if include_events {
-        for e in st.events() {
-            if let Some(f) = folder {
-                if !folder_matches(&e.id, e.folder(), f) {
-                    continue;
+        if let Some((w_from, w_to)) = window {
+            if expand {
+                for o in st.occurrences(w_from, w_to) {
+                    if !event_matches(o.ev, &mut buf) {
+                        continue;
+                    }
+                    let start_days = o.start.date.days();
+                    let key = match sort_by {
+                        "title" => (0, 0, o.ev.title.to_lowercase()),
+                        "id" => (0, 0, o.ev.id.to_string()),
+                        "start" => (start_days, 0, o.start.fast_string()),
+                        _ => (start_days, 0, o.start.fast_string()),
+                    };
+                    rows.push((key, occ_full_json(st, &o)));
+                }
+            } else {
+                let to_excl = w_to.date.add_days(if w_to.sec > 0 { 1 } else { 0 });
+                let evs: Box<dyn Iterator<Item = &Event>> =
+                    if include_subs { Box::new(st.all_events()) } else { Box::new(st.events()) };
+                for e in evs {
+                    let start_d = match e.start {
+                        When::Date(d) => d,
+                        When::Local(dt) => dt.date,
+                        When::Utc(t) => st.local.to_local(t).date,
+                    };
+                    if start_d < w_from.date || start_d >= to_excl {
+                        continue;
+                    }
+                    if !event_matches(e, &mut buf) {
+                        continue;
+                    }
+                    let key = match sort_by {
+                        "title" => (0, 0, e.title.to_lowercase()),
+                        "id" => (0, 0, e.id.to_string()),
+                        "start" => (start_d.days(), 0, e.start.to_file_string()),
+                        _ => (start_d.days(), 1, e.title.to_lowercase()),
+                    };
+                    rows.push((key, event_json(st, e)));
                 }
             }
-            if let Some(cals) = &calendars {
-                if !cals.iter().any(|c| Some(c.as_str()) == e.calendar.as_deref()) {
+        } else {
+            let evs: Box<dyn Iterator<Item = &Event>> =
+                if include_subs { Box::new(st.all_events()) } else { Box::new(st.events()) };
+            for e in evs {
+                if !event_matches(e, &mut buf) {
                     continue;
                 }
+                let start_days = match e.start {
+                    When::Date(d) => d.days(),
+                    When::Local(dt) => dt.date.days(),
+                    When::Utc(t) => st.local.to_local(t).date.days(),
+                };
+                let key = match sort_by {
+                    "title" => (0, 0, e.title.to_lowercase()),
+                    "id" => (0, 0, e.id.to_string()),
+                    "start" => (start_days, 0, e.start.to_file_string()),
+                    _ => (start_days, 1, e.title.to_lowercase()),
+                };
+                rows.push((key, event_json(st, e)));
             }
-            if let Some(req) = &tags {
-                if !has_all_tags(&e.tags, req) {
-                    continue;
-                }
-            }
-            if let Some(sts) = &statuses {
-                if !sts.iter().any(|s| s.eq_ignore_ascii_case(e.status())) {
-                    continue;
-                }
-            }
-            if let Some(pid) = parent {
-                let ok = if pid.is_empty() || pid == "none" { e.parent().is_none() } else { e.parent() == Some(pid) };
-                if !ok {
-                    continue;
-                }
-            }
-            if let Some(u) = has_url {
-                if e.url().is_some() != u {
-                    continue;
-                }
-            }
-            if let Some(query) = &q {
-                if e.search_score(query, &mut buf) == 0 {
-                    continue;
-                }
-            }
-            if !matches_where(st, &e.id, where_conds) {
-                continue;
-            }
-            let start_days = match e.start {
-                When::Date(d) => d.days(),
-                When::Local(dt) => dt.date.days(),
-                When::Utc(t) => st.local.to_local(t).date.days(),
-            };
-            let key = match sort_by {
-                "title" => (0, 0, e.title.to_lowercase()),
-                "id" => (0, 0, e.id.to_string()),
-                "start" => (start_days, 0, e.start.to_file_string()),
-                _ => (start_days, 1, e.title.to_lowercase()),
-            };
-            rows.push((key, event_json(st, e)));
         }
     }
 
     if matches!(kind_filter, "all" | "task") {
+        let win_dates = window.map(|(wf, wt)| (wf.date, wt.date.add_days(if wt.sec > 0 { 1 } else { 0 })));
         for t in st.tasks() {
+            if let Some((wd_from, wd_to_excl)) = win_dates {
+                let in_win = |d: Date| d >= wd_from && d < wd_to_excl;
+                if !(t.due_date().map(in_win).unwrap_or(false) || t.scheduled_date().map(in_win).unwrap_or(false)) {
+                    continue;
+                }
+            }
             if actionable && (!t.is_open() || t.is_deferred(today)) {
                 continue;
             }
@@ -662,7 +981,7 @@ pub(crate) fn query(st: &Store, p: &Json) -> R {
                 }
             }
             if let Some(query) = &q {
-                if t.search_score(query, &mut buf) == 0 {
+                if t.search_score_fuzzy(query, &mut buf, fuzzy) == 0 {
                     continue;
                 }
             }
@@ -690,11 +1009,56 @@ pub(crate) fn query(st: &Store, p: &Json) -> R {
         }
     }
 
+    if count_only {
+        return Ok(Json::obj().set("count", rows.len()));
+    }
+
+    if let Some(gb) = group_by {
+        let mut counts: BTreeMap<String, usize> = BTreeMap::new();
+        for (_, j) in &rows {
+            let k = match gb {
+                "status" => j.get("status").str_or("").to_string(),
+                "folder" => j.get("folder").str_or("").to_string(),
+                "calendar" => j.get("calendar").str_or("").to_string(),
+                "priority" => j.get("priority").str_or("").to_string(),
+                "kind" => j.get("kind").str_or("").to_string(),
+                "date" => {
+                    let s = j
+                        .get("start")
+                        .as_str()
+                        .or_else(|| j.get("due").as_str())
+                        .or_else(|| j.get("scheduled").as_str())
+                        .unwrap_or("");
+                    s.get(..10.min(s.len())).unwrap_or("").to_string()
+                }
+                other => {
+                    return Err(format!(
+                        "group_by inconnu : {other} (attendu : status, folder, calendar, priority, kind, date)"
+                    ));
+                }
+            };
+            *counts.entry(k).or_insert(0) += 1;
+        }
+        let grouped: Vec<Json> = counts.into_iter().map(|(k, c)| Json::obj().set("key", k).set("count", c)).collect();
+        return Ok(Json::Arr(grouped));
+    }
+
     rows.sort_by(|a, b| a.0.cmp(&b.0));
-    Ok(Json::Arr(rows.into_iter().take(limit).map(|(_, j)| j).collect()))
+    let sliced: Vec<Json> = rows
+        .into_iter()
+        .skip(offset)
+        .take(limit)
+        .map(|(_, j)| {
+            let id = j.get("id").as_str().map(str::to_string);
+            project_item(st, j, id.as_deref(), &fields, omit_empty)
+        })
+        .collect();
+    Ok(Json::Arr(sliced))
 }
 
-pub(crate) fn calendars(st: &Store) -> R {
+pub(crate) fn calendars(st: &Store, p: &Json) -> R {
+    let fields = p.get("fields").str_list();
+    let omit_empty = p.get("omit_empty").as_bool().unwrap_or(false);
     let mut counts: std::collections::HashMap<&str, usize> = std::collections::HashMap::new();
     for e in st.events() {
         if let Some(c) = e.calendar.as_deref() {
@@ -716,7 +1080,7 @@ pub(crate) fn calendars(st: &Store) -> R {
     for c in extra {
         v.push(Calendar::default_named(c).to_json().set("missing_file", true));
     }
-    Ok(Json::Arr(v))
+    Ok(Json::Arr(project_list(st, v, &fields, omit_empty)))
 }
 
 pub(crate) fn free(st: &Store, p: &Json) -> R {
@@ -764,23 +1128,25 @@ pub(crate) fn free(st: &Store, p: &Json) -> R {
         }
         d = d.add_days(1);
     }
-    Ok(Json::Arr(
-        slots
-            .into_iter()
-            .map(|(a, b)| {
-                Json::obj()
-                    .set("start", DateTime::from_secs(a).fast_string())
-                    .set("end", DateTime::from_secs(b).fast_string())
-                    .set("minutes", (b - a) / 60)
-            })
-            .collect(),
-    ))
+    let fields = p.get("fields").str_list();
+    let omit_empty = p.get("omit_empty").as_bool().unwrap_or(false);
+    let arr: Vec<Json> = slots
+        .into_iter()
+        .map(|(a, b)| {
+            Json::obj()
+                .set("start", DateTime::from_secs(a).fast_string())
+                .set("end", DateTime::from_secs(b).fast_string())
+                .set("minutes", (b - a) / 60)
+        })
+        .collect();
+    Ok(Json::Arr(project_list(st, arr, &fields, omit_empty)))
 }
 
 pub(crate) fn brief(st: &Store, p: &Json) -> R {
     let now = now_local(st);
     let today = now.date;
     let days = p.get("days").as_i64().unwrap_or(7).clamp(1, 31);
+    let show_ids = p.get("ids").as_bool().unwrap_or(false);
     let occ = st.occurrences(today.midnight(), today.add_days(days).midnight());
     let mut lines: Vec<String> =
         vec![format!("Agenda — {} {}, {} ({})", human_date(today), today.y, now.hm(), st.local.name)];
@@ -800,6 +1166,9 @@ pub(crate) fn brief(st: &Store, p: &Json) -> R {
         }
         if o.ev.status() == "cancelled" {
             s.push_str(" (annulé)");
+        }
+        if show_ids {
+            s.push_str(&format!(" [{}]", o.ev.id));
         }
         s
     };
@@ -855,6 +1224,9 @@ pub(crate) fn brief(st: &Store, p: &Json) -> R {
         }
         if t.status == "waiting" {
             s.push_str(" [en attente]");
+        }
+        if show_ids {
+            s.push_str(&format!(" [{}]", t.id));
         }
         s
     };
@@ -1092,4 +1464,129 @@ pub(crate) fn trash_list(st: &Store) -> R {
     }
     v.sort_by(|a, b| b.get("name").as_str().cmp(&a.get("name").as_str()));
     Ok(Json::Arr(v))
+}
+
+/// Schéma compact des champs, filtres, dates relatives et formats pour les agents IA.
+pub(crate) fn schema() -> Json {
+    Json::obj()
+        .set("version", crate::VERSION)
+        .set(
+            "fields",
+            Json::obj()
+                .set(
+                    "event",
+                    vec![
+                        "id",
+                        "kind",
+                        "folder",
+                        "title",
+                        "start",
+                        "end",
+                        "duration",
+                        "all_day",
+                        "calendar",
+                        "color",
+                        "location",
+                        "url",
+                        "parent",
+                        "links",
+                        "tags",
+                        "repeat",
+                        "recurring",
+                        "except",
+                        "tz",
+                        "alarm",
+                        "status",
+                        "readonly",
+                        "occurrence",
+                        "body",
+                        "extra",
+                        "rev",
+                        "raw",
+                    ],
+                )
+                .set(
+                    "task",
+                    vec![
+                        "id",
+                        "kind",
+                        "folder",
+                        "title",
+                        "status",
+                        "due",
+                        "scheduled",
+                        "defer",
+                        "estimate",
+                        "priority",
+                        "calendar",
+                        "tags",
+                        "url",
+                        "parent",
+                        "links",
+                        "done_at",
+                        "repeat",
+                        "body",
+                        "extra",
+                        "rev",
+                        "raw",
+                    ],
+                )
+                .set("special", vec!["all", "extra.<cle>", "<champ_yaml_libre>"]),
+        )
+        .set(
+            "relative_dates",
+            vec![
+                "today",
+                "tomorrow",
+                "yesterday",
+                "this-week",
+                "next-week",
+                "last-week",
+                "this-month",
+                "next-month",
+                "last-month",
+                "YYYY-MM",
+                "+Nd",
+                "-Nd",
+                "+Nw",
+                "+Nm",
+            ],
+        )
+        .set(
+            "query_filters",
+            vec![
+                "kind",
+                "from",
+                "to",
+                "days",
+                "expand",
+                "include_subscriptions",
+                "folder",
+                "calendars",
+                "tags",
+                "status",
+                "priority",
+                "parent",
+                "has_url",
+                "has_due",
+                "due_before",
+                "due_after",
+                "scheduled_before",
+                "scheduled_after",
+                "actionable",
+                "include_deferred",
+                "q",
+                "fuzzy",
+                "where",
+                "sort",
+                "offset",
+                "limit",
+                "count_only",
+                "group_by",
+                "fields",
+                "omit_empty",
+            ],
+        )
+        .set("formats", vec!["text", "tsv", "jsonl", "json", "count"])
+        .set("group_by", vec!["status", "folder", "calendar", "priority", "kind", "date"])
 }

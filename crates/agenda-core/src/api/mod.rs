@@ -56,6 +56,7 @@ pub const METHODS: &[(&str, &str)] = &[
     ("trash", "éléments dans la corbeille"),
     ("trash_restore", "{name} restaure un élément de la corbeille"),
     ("changes", "{since, wait?} attend (ms) un changement ; renvoie la nouvelle version"),
+    ("schema", "schéma compact des champs, dates relatives, filtres et formats (pour agents IA)"),
     ("help", "cette liste"),
 ];
 
@@ -159,7 +160,12 @@ impl Api {
             Err(e) => return err(&e),
         };
         // chemin rapide : `list` sérialise directement en JSON sans construire d'arbres Json par occurrence
-        if method == "list" {
+        let use_fast_list = method == "list"
+            && p.get("fields").is_null()
+            && !p.get("omit_empty").as_bool().unwrap_or(false)
+            && p.get("include_subscriptions").as_bool().unwrap_or(true)
+            && p.get("calendar").is_null();
+        if use_fast_list {
             let g = self.read();
             let dirty = g.watcher.as_ref().map(|w| w.is_dirty()).unwrap_or(false);
             if !dirty {
@@ -191,6 +197,7 @@ impl Api {
     pub fn call_json(&self, method: &str, p: &Json) -> R {
         match method {
             "version" => return Ok(Json::from(crate::VERSION)),
+            "schema" => return Ok(queries::schema()),
             "help" => {
                 return Ok(Json::Arr(
                     METHODS.iter().map(|(n, d)| Json::obj().set("method", *n).set("description", *d)).collect(),
@@ -299,13 +306,13 @@ impl Api {
 fn dispatch_read(st: &Store, method: &str, p: &Json) -> R {
     match method {
         "list" => queries::list(st, p),
-        "get" => queries::item_json(st, s(p, "id")?),
+        "get" => queries::item_json_params(st, p),
         "parse" => Ok(crate::nlp::parse(s(p, "text")?, queries::now_local(st))),
         "search" => queries::search(st, p),
         "query" => queries::query(st, p),
-        "folders" => queries::folders(st),
+        "folders" => queries::folders(st, p),
         "tasks" => queries::tasks(st, p),
-        "calendars" => queries::calendars(st),
+        "calendars" => queries::calendars(st, p),
         "free" => queries::free(st, p),
         "brief" => queries::brief(st, p),
         "alarms" => queries::alarms(st, p),
@@ -642,6 +649,142 @@ mod tests {
         assert!(!dir.join(&proj_id).exists());
         assert!(!dir.join(&child_id).exists());
         assert!(!dir.join(&ev_id).exists());
+        std::fs::remove_dir_all(&dir).unwrap();
+    }
+
+    #[test]
+    fn ai_native_projection_periodes_abonnements_et_dry_run() {
+        let (a, dir) = api("ai-native");
+        let today = Tz::load("Europe/Paris").unwrap().to_local(now_utc()).date;
+        let next_mon = today.week_start(0).add_days(7);
+        let next_tue = next_mon.add_days(1);
+
+        // créer une tâche avec champ YAML libre + un événement récurrent + un abonnement
+        let t = a
+            .call_json(
+                "create",
+                &Json::obj().set("kind", "task").set(
+                    "fields",
+                    Json::obj()
+                        .set("title", "DM Maths Suites")
+                        .set("folder", "cours/maths")
+                        .set("due", next_tue.to_string())
+                        .set("priority", "high")
+                        .set("coef", "3")
+                        .set("body", "Exercices 1 et 2."),
+                ),
+            )
+            .unwrap();
+        let tid = t.get("id").as_str().unwrap().to_string();
+
+        a.call_json(
+            "create",
+            &Json::obj().set("kind", "event").set(
+                "fields",
+                Json::obj()
+                    .set("title", "Sport")
+                    .set("start", format!("{today} 18:00"))
+                    .set("end", format!("{today} 19:00"))
+                    .set("repeat", "FREQ=DAILY"),
+            ),
+        )
+        .unwrap();
+
+        a.call_json(
+            "calendar_save",
+            &Json::obj().set("name", "pronote").set("fields", Json::obj().set("url", "https://example.org/p.ics")),
+        )
+        .unwrap();
+        let ics = format!(
+            "BEGIN:VCALENDAR\r\nBEGIN:VEVENT\r\nUID:p1\r\nSUMMARY:Cours Philo\r\nDTSTART:{}T080000\r\nDTEND:{}T100000\r\nEND:VEVENT\r\nEND:VCALENDAR\r\n",
+            next_mon.compact(),
+            next_mon.compact()
+        );
+        a.call_json("sub_store", &Json::obj().set("name", "pronote").set("text", ics)).unwrap();
+
+        // 1. Projection exacte à 2 champs (+ champ YAML libre direct)
+        let p2 = a
+            .call_json("get", &Json::obj().set("id", tid.as_str()).set("fields", vec!["status", "due", "coef"]))
+            .unwrap();
+        assert_eq!(p2.as_obj().len(), 3);
+        assert_eq!(p2.get("status").as_str(), Some("todo"));
+        assert_eq!(p2.get("due").as_str(), Some(next_tue.to_string().as_str()));
+        assert_eq!(p2.get("coef").as_str(), Some("3"));
+
+        // 2. Projection "all" + omit_empty : inclut body et extra sans dupliquer raw ni les champs null
+        let pall = a
+            .call_json("get", &Json::obj().set("id", tid.as_str()).set("fields", vec!["all"]).set("omit_empty", true))
+            .unwrap();
+        assert!(!pall.has("raw"));
+        assert_eq!(pall.get("body").as_str().map(str::trim), Some("Exercices 1 et 2."));
+        assert_eq!(pall.get("extra").get("coef").as_str(), Some("3"));
+        assert!(!pall.has("scheduled"));
+
+        // 3. query unifié sur "next-week" : événements répétés + abonnement Pronote + tâches
+        let q_all = a
+            .call_json(
+                "query",
+                &Json::obj().set("from", "next-week").set("expand", true).set("fields", vec!["kind", "title"]),
+            )
+            .unwrap();
+        let titles: Vec<&str> = q_all.as_arr().iter().filter_map(|x| x.get("title").as_str()).collect();
+        assert!(titles.contains(&"DM Maths Suites"), "{titles:?}");
+        assert!(titles.contains(&"Cours Philo"), "{titles:?}");
+        assert!(titles.iter().filter(|&&x| x == "Sport").count() == 7, "{titles:?}");
+
+        // 4. query sans abonnements
+        let q_nosub = a.call_json("query", &Json::obj().set("q", "Philo").set("include_subscriptions", false)).unwrap();
+        assert!(q_nosub.as_arr().is_empty());
+
+        // 5. count_only & group_by
+        let cnt = a
+            .call_json("query", &Json::obj().set("kind", "task").set("from", "next-week").set("count_only", true))
+            .unwrap();
+        assert_eq!(cnt.get("count").as_i64(), Some(1));
+        let grp = a.call_json("query", &Json::obj().set("from", "next-week").set("group_by", "kind")).unwrap();
+        assert_eq!(grp.as_arr().len(), 2);
+
+        // 6. brief avec ids
+        let b = a.call_json("brief", &Json::obj().set("days", 14i64).set("ids", true)).unwrap();
+        assert!(b.get("text").as_str().unwrap().contains(&format!("[{tid}]")));
+
+        // 7. search tolérant aux fautes (matsh → Maths)
+        let sf = a.call_json("search", &Json::obj().set("q", "matsh")).unwrap();
+        assert_eq!(sf.as_arr().len(), 1);
+        assert_eq!(sf.as_arr()[0].get("id").as_str(), Some(tid.as_str()));
+
+        // 8. dry_run sur update, refile, delete, batch : rien n'est modifié sur disque
+        let dr = a
+            .call_json(
+                "update",
+                &Json::obj()
+                    .set("id", tid.as_str())
+                    .set("fields", Json::obj().set("status", "done"))
+                    .set("dry_run", true),
+            )
+            .unwrap();
+        assert_eq!(dr.get("dry_run").as_bool(), Some(true));
+        assert_eq!(
+            a.call_json("get", &Json::obj().set("id", tid.as_str()).set("fields", vec!["status"]))
+                .unwrap()
+                .get("status")
+                .as_str(),
+            Some("todo")
+        );
+        let drb = a
+            .call_json(
+                "batch",
+                &Json::obj()
+                    .set("dry_run", true)
+                    .set("ops", vec![Json::obj().set("op", "add").set("text", "Test demain ~30m")]),
+            )
+            .unwrap();
+        assert_eq!(drb.get("valid").as_bool(), Some(true));
+
+        // 9. schema compact
+        let sc = a.call_json("schema", &Json::obj()).unwrap();
+        assert!(sc.get("relative_dates").as_arr().iter().any(|x| x.as_str() == Some("next-week")));
+
         std::fs::remove_dir_all(&dir).unwrap();
     }
 }

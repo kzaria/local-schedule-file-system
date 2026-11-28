@@ -110,6 +110,27 @@ impl Json {
         matches!(self, Json::Null)
     }
 
+    pub fn is_empty_val(&self) -> bool {
+        match self {
+            Json::Null => true,
+            Json::Str(s) => s.is_empty(),
+            Json::Arr(a) => a.is_empty(),
+            Json::Obj(m) => m.is_empty(),
+            _ => false,
+        }
+    }
+
+    /// Supprime les clés nulles ou vides (`null`, `""`, `[]`, `{}`) d'un objet (ou des objets d'un tableau).
+    pub fn omit_empty(&self) -> Json {
+        match self {
+            Json::Obj(m) => {
+                Json::Obj(m.iter().filter(|(_, v)| !v.is_empty_val()).map(|(k, v)| (k.clone(), v.clone())).collect())
+            }
+            Json::Arr(a) => Json::Arr(a.iter().map(Json::omit_empty).collect()),
+            other => other.clone(),
+        }
+    }
+
     /// Liste de chaînes : accepte un tableau ou une chaîne séparée par des virgules.
     pub fn str_list(&self) -> Option<Vec<String>> {
         match self {

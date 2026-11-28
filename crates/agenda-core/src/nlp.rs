@@ -24,6 +24,7 @@ struct Found {
     time: Option<u32>,
     end_time: Option<u32>,
     duration: Option<i64>,
+    estimate: Option<i64>,
     /// heure « floue » (matin, soir…) utilisée seulement sans heure précise
     soft_time: Option<u32>,
     all_day: bool,
@@ -577,6 +578,11 @@ impl P<'_> {
             {
                 self.x.calendar = Some(cal.trim_end_matches([',', '.']).to_string());
                 self.mark(i, 1);
+            } else if let Some(est) = o.strip_prefix('~').filter(|r| !r.is_empty()) {
+                if let Some(d) = parse_duration(est.trim_end_matches([',', '.'])).filter(|d| *d > 0) {
+                    self.x.estimate = Some(d);
+                    self.mark(i, 1);
+                }
             }
             i += 1;
         }
@@ -987,6 +993,11 @@ pub fn parse(text: &str, now: DateTime) -> Json {
         j.insert("calendar", c.as_str());
         summary.push(format!("+{c}"));
     }
+    if let Some(est) = x.estimate {
+        let s = format_duration(est);
+        summary.push(format!("~{s}"));
+        j.insert("estimate", s);
+    }
     if !x.alarm.is_empty() {
         let a: Vec<String> = x.alarm.iter().map(|d| format_duration(*d)).collect();
         summary.push(format!("rappel {}", a.join(", ")));
@@ -1128,5 +1139,12 @@ mod tests {
         let j = p("Répondre mailto:prof@example.org demain !haute");
         assert_eq!(f(&j, "url"), Some("mailto:prof@example.org"));
         assert_eq!(f(&j, "title"), Some("Répondre"));
+
+        // estimation ~durée
+        let j = p("Réviser chapitre 4 demain ~45m !haute");
+        assert_eq!(j.get("kind").as_str(), Some("task"));
+        assert_eq!(f(&j, "title"), Some("Réviser chapitre 4"));
+        assert_eq!(f(&j, "estimate"), Some("45m"));
+        assert!(j.get("summary").as_str().unwrap().contains("~45m"));
     }
 }

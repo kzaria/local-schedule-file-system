@@ -8,8 +8,20 @@ du temps **sans clé API cloud, sans OAuth et sans risque de casser vos données
 
 1. **Serveur MCP natif (`agenda mcp`) — recommandé** : 21 outils JSON-RPC 2.0 sur
    `stdio`, aucun réseau requis, un seul binaire statique (`~1,6 Mo`).
-2. **CLI avec `--json`** : `agenda --json brief|list|query|folders|search|free|add|mv|done|call …`
-   (pour tout agent qui dispose d'un terminal).
+2. **CLI modulaire AI-native (recommandé si l'agent a un terminal — le plus économe en tokens)** :
+   - Choisir exactement les champs (`--fields status,due`, `--fields title,coef`, `--fields all`) et le format (`--format tsv|jsonl|json|count|text`, `--omit-empty`).
+   - Unifier tâches, événements et abonnements dans `agenda query` avec dates relatives (`today`, `tomorrow`, `yesterday`, `this-week`, `next-week`, `this-month`, `+7d`, `2026-12`), `--expand`, `--count`, `--group-by`.
+   - Découverte ultra-courte : `agenda schema` (~300 tokens) et `agenda help <commande>` (~320 tokens) au lieu du schéma MCP complet.
+   - Exemples :
+     ```sh
+     agenda show csnj --fields status,due --format json
+     agenda query --kind task --actionable --fields title,due --format tsv
+     agenda query --kind task --from next-week --fields all --format json
+     agenda query --from next-week --expand --fields kind,start,due,title,location --format tsv
+     agenda query --kind task --actionable --due-before yesterday --count
+     agenda brief --ids
+     agenda batch --dry-run '[{"op":"create","kind":"task","fields":{"title":"A"}}]'
+     ```
 3. **Fichiers Markdown directs** : le format complet est copié à la racine du
    dossier dans [`AGENDA.md`](AGENDA.md). L'agent peut lire/écrire les `.md`
    directement, l'application détecte les changements en direct (`inotify`) et

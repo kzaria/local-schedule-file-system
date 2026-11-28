@@ -410,6 +410,72 @@ pub fn now_utc() -> i64 {
     std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map(|d| d.as_secs() as i64).unwrap_or(0)
 }
 
+/// Période nommée ou mois (`today`, `this-week`, `next-week`, `this-month`, `2026-12`…) → `(début inclus, fin exclue)`.
+pub fn parse_period(s: &str, today: Date) -> Option<(Date, Date)> {
+    let k = s.trim().to_ascii_lowercase();
+    match k.as_str() {
+        "today" | "aujourd'hui" | "aujourdhui" | "auj" | "ajd" => Some((today, today.add_days(1))),
+        "tomorrow" | "demain" => Some((today.add_days(1), today.add_days(2))),
+        "yesterday" | "hier" => Some((today.add_days(-1), today)),
+        "this-week" | "this_week" | "week" | "cette-semaine" | "semaine" => {
+            let m = today.week_start(0);
+            Some((m, m.add_days(7)))
+        }
+        "next-week" | "next_week" | "semaine-prochaine" => {
+            let m = today.week_start(0).add_days(7);
+            Some((m, m.add_days(7)))
+        }
+        "last-week" | "last_week" | "semaine-derniere" => {
+            let m = today.week_start(0).add_days(-7);
+            Some((m, m.add_days(7)))
+        }
+        "this-month" | "this_month" | "month" | "ce-mois" | "mois" => {
+            let m = today.first_of_month();
+            Some((m, m.add_months(1)))
+        }
+        "next-month" | "next_month" | "mois-prochain" => {
+            let m = today.first_of_month().add_months(1);
+            Some((m, m.add_months(1)))
+        }
+        "last-month" | "last_month" | "mois-dernier" => {
+            let m = today.first_of_month().add_months(-1);
+            Some((m, m.add_months(1)))
+        }
+        _ => {
+            // `AAAA-MM`
+            let b = k.as_bytes();
+            if b.len() == 7 && b[4] == b'-' {
+                let y: i32 = k[0..4].parse().ok()?;
+                let m: u32 = k[5..7].parse().ok()?;
+                let start = Date::new(y, m, 1)?;
+                return Some((start, start.add_months(1)));
+            }
+            None
+        }
+    }
+}
+
+/// Date relative : période nommée (`today`, `next-week`…) ou décalage (`+7d`, `-1d`, `+2w`, `+1m`).
+pub fn parse_relative_date(s: &str, today: Date) -> Option<Date> {
+    if let Some((start, _)) = parse_period(s, today) {
+        return Some(start);
+    }
+    let k = s.trim().to_ascii_lowercase();
+    let (sign, rest) = if let Some(r) = k.strip_prefix('+') { (1i64, r) } else { (-1i64, k.strip_prefix('-')?) };
+    if rest.len() < 2 {
+        return None;
+    }
+    let unit = rest.as_bytes()[rest.len() - 1] as char;
+    let n: i64 = rest[..rest.len() - 1].parse().ok()?;
+    match unit {
+        'd' | 'j' => Some(today.add_days(sign * n)),
+        'w' | 's' => Some(today.add_days(sign * n * 7)),
+        'm' => Some(today.add_months(sign * n)),
+        'y' | 'a' => Some(today.add_months(sign * n * 12)),
+        _ => None,
+    }
+}
+
 pub const WEEKDAYS_FR: [&str; 7] = ["lundi", "mardi", "mercredi", "jeudi", "vendredi", "samedi", "dimanche"];
 pub const MONTHS_FR: [&str; 12] = [
     "janvier",
@@ -487,5 +553,29 @@ mod tests {
         assert_eq!(format_duration(5400), "1h30");
         assert_eq!(format_duration(900), "15m");
         assert_eq!(format_duration(DAY), "1d");
+    }
+
+    #[test]
+    fn dates_relatives_et_periodes() {
+        let sat = Date::new(2026, 11, 28).unwrap(); // samedi
+        assert_eq!(parse_period("today", sat), Some((sat, Date::new(2026, 11, 29).unwrap())));
+        assert_eq!(parse_period("yesterday", sat), Some((Date::new(2026, 11, 27).unwrap(), sat)));
+        assert_eq!(
+            parse_period("this-week", sat),
+            Some((Date::new(2026, 11, 23).unwrap(), Date::new(2026, 11, 30).unwrap()))
+        );
+        assert_eq!(
+            parse_period("next-week", sat),
+            Some((Date::new(2026, 11, 30).unwrap(), Date::new(2026, 12, 7).unwrap()))
+        );
+        assert_eq!(
+            parse_period("2026-12", sat),
+            Some((Date::new(2026, 12, 1).unwrap(), Date::new(2027, 1, 1).unwrap()))
+        );
+        assert_eq!(parse_relative_date("+7d", sat), Some(Date::new(2026, 12, 5).unwrap()));
+        assert_eq!(parse_relative_date("-2d", sat), Some(Date::new(2026, 11, 26).unwrap()));
+        assert_eq!(parse_relative_date("+2w", sat), Some(Date::new(2026, 12, 12).unwrap()));
+        assert_eq!(parse_relative_date("+1m", sat), Some(Date::new(2026, 12, 28).unwrap()));
+        assert_eq!(parse_relative_date("invalid", sat), None);
     }
 }

@@ -38,29 +38,42 @@ fn tools() -> Vec<(&'static str, &'static str, Json)> {
     vec![
         (
             "agenda_brief",
-            "Résumé de la situation (~500 tokens) : aujourd'hui, jours à venir, tâches en retard ou à échéance, conflits.",
-            schema(vec![("days", prop("integer", "horizon en jours (défaut 7)"))], &[]),
+            "Résumé de la situation (~450 tokens) : aujourd'hui, jours à venir, tâches en retard/à échéance, conflits.",
+            schema(
+                vec![
+                    ("days", prop("integer", "horizon en jours (défaut 7)")),
+                    ("ids", prop("boolean", "inclure les identifiants [id] sur chaque ligne")),
+                ],
+                &[],
+            ),
         ),
         (
             "agenda_list",
-            "Événements (occurrences, répétitions développées) et tâches à échéance sur une période.",
+            "Événements (occurrences, répétitions développées) et tâches sur une période (dates relatives acceptées : today, next-week, +7d…).",
             schema(
                 vec![
-                    ("from", prop("string", date)),
-                    ("to", prop("string", &format!("{date} (date seule : incluse)"))),
+                    ("from", prop("string", "AAAA-MM-JJ, today, this-week, next-week, this-month, +7d…")),
+                    ("to", prop("string", &format!("{date} ou période/date relative (date seule : incluse)"))),
                     ("days", prop("integer", "si « to » absent (défaut 7)")),
                     ("calendars", arr("filtrer par calendriers")),
+                    ("include_subscriptions", prop("boolean", "inclure les abonnements (défaut true)")),
+                    ("fields", arr("projection : ne renvoyer que ces champs (ou [\"all\"])")),
+                    ("omit_empty", prop("boolean", "omettre les champs vides/null")),
                 ],
                 &[],
             ),
         ),
         (
             "agenda_search",
-            "Recherche plein texte insensible aux accents dans les événements et les tâches.",
+            "Recherche plein texte insensible aux accents (avec tolérance 1 faute sur mots ≥ 4 lettres).",
             schema(
                 vec![
                     ("query", prop("string", "mots à chercher")),
                     ("limit", prop("integer", "nombre maximal de résultats (défaut 50)")),
+                    ("offset", prop("integer", "décalage de pagination")),
+                    ("fuzzy", prop("boolean", "tolérance 1 faute (défaut true)")),
+                    ("fields", arr("projection : ne renvoyer que ces champs")),
+                    ("omit_empty", prop("boolean", "omettre les champs vides/null")),
                 ],
                 &["query"],
             ),
@@ -91,10 +104,15 @@ fn tools() -> Vec<(&'static str, &'static str, Json)> {
         ),
         (
             "agenda_query",
-            "Requête composable combinant tous les filtres : type, dossier, calendriers, tags, statut, priorité, parent, URL, échéances (due/scheduled/defer), recherche plein texte et champs YAML libres (where).",
+            "Requête composable unifiée (événements + abonnements + tâches) : période, occurrences développées, dossier, calendrier, tags, statut, priorité, parent, URL, échéances, recherche, champs YAML libres (where), comptage, regroupement et projection (fields).",
             schema(
                 vec![
                     ("kind", prop("string", "all (défaut), event ou task")),
+                    ("from", prop("string", "début de période (AAAA-MM-JJ, today, this-week, next-week, this-month, +7d…)")),
+                    ("to", prop("string", "fin de période (incluse si date/période)")),
+                    ("days", prop("integer", "horizon en jours depuis from")),
+                    ("expand", prop("boolean", "développer les répétitions (défaut true si from/to/days)")),
+                    ("include_subscriptions", prop("boolean", "inclure les abonnements (défaut true)")),
                     ("folder", prop("string", "préfixe de dossier, ex. « cours/maths » ou « tasks/projets »")),
                     ("calendars", arr("filtrer par calendriers")),
                     ("tags", arr("mots-clés tous requis (insensible aux accents)")),
@@ -103,13 +121,14 @@ fn tools() -> Vec<(&'static str, &'static str, Json)> {
                     ("parent", prop("string", "identifiant parent exact, ou « none » pour les éléments racines")),
                     ("has_url", prop("boolean", "true : avec URL, false : sans URL")),
                     ("has_due", prop("boolean", "true : avec échéance due, false : sans")),
-                    ("due_before", prop("string", "échéance <= AAAA-MM-JJ")),
-                    ("due_after", prop("string", "échéance >= AAAA-MM-JJ")),
-                    ("scheduled_before", prop("string", "planifié <= AAAA-MM-JJ")),
-                    ("scheduled_after", prop("string", "planifié >= AAAA-MM-JJ")),
+                    ("due_before", prop("string", "échéance <= date (absolue ou relative : yesterday, next-week…)")),
+                    ("due_after", prop("string", "échéance >= date")),
+                    ("scheduled_before", prop("string", "planifié <= date")),
+                    ("scheduled_after", prop("string", "planifié >= date")),
                     ("actionable", prop("boolean", "true : tâches ouvertes non différées (defer <= aujourd'hui)")),
                     ("include_deferred", prop("boolean", "inclure les tâches différées (défaut true, false si actionable)")),
                     ("q", prop("string", "recherche plein texte optionnelle")),
+                    ("fuzzy", prop("boolean", "tolérance 1 faute sur q (défaut false)")),
                     (
                         "where",
                         Json::obj()
@@ -117,7 +136,12 @@ fn tools() -> Vec<(&'static str, &'static str, Json)> {
                             .set("description", "filtre exact sur n'importe quel champ YAML libre (null = champ absent)"),
                     ),
                     ("sort", prop("string", "due, scheduled, start, priority, title ou id")),
+                    ("offset", prop("integer", "décalage de pagination")),
                     ("limit", prop("integer", "nombre maximal de résultats (défaut 100)")),
+                    ("count_only", prop("boolean", "renvoyer uniquement {count}")),
+                    ("group_by", prop("string", "regrouper par : status, folder, calendar, priority, kind ou date")),
+                    ("fields", arr("ne renvoyer que ces champs (ex. [\"title\",\"due\"], [\"all\"] ou champs YAML libres)")),
+                    ("omit_empty", prop("boolean", "omettre les champs vides/null (recommandé pour économiser des tokens)")),
                 ],
                 &[],
             ),
@@ -196,8 +220,15 @@ fn tools() -> Vec<(&'static str, &'static str, Json)> {
         ),
         (
             "agenda_get",
-            "Élément complet (tous les champs, corps Markdown, révision).",
-            schema(vec![("id", prop("string", "identifiant (chemin)"))], &["id"]),
+            "Élément complet ou projeté (fields: [\"status\",\"due\"] ou [\"all\"]).",
+            schema(
+                vec![
+                    ("id", prop("string", "identifiant (chemin)")),
+                    ("fields", arr("ne renvoyer que ces champs (défaut : tous hors duplication raw)")),
+                    ("omit_empty", prop("boolean", "omettre les champs vides/null")),
+                ],
+                &["id"],
+            ),
         ),
         (
             "agenda_update",
@@ -331,12 +362,34 @@ fn call_tool(ctx: &Ctx, name: &str, a: &Json) -> Result<String, String> {
         p
     };
     let v = match name {
-        "agenda_brief" => return api("brief", copy(&[("days", "days")])).map(|v| v.get("text").str_or("").to_string()),
+        "agenda_brief" => {
+            return api("brief", copy(&[("days", "days"), ("ids", "ids")]))
+                .map(|v| v.get("text").str_or("").to_string());
+        }
         "agenda_list" => api(
             "list",
-            copy(&[("from", "from"), ("to", "to"), ("days", "days"), ("calendars", "calendars")]).set("tasks", true),
+            copy(&[
+                ("from", "from"),
+                ("to", "to"),
+                ("days", "days"),
+                ("calendars", "calendars"),
+                ("include_subscriptions", "include_subscriptions"),
+                ("fields", "fields"),
+                ("omit_empty", "omit_empty"),
+            ])
+            .set("tasks", true),
         )?,
-        "agenda_search" => api("search", copy(&[("query", "q"), ("limit", "limit")]))?,
+        "agenda_search" => api(
+            "search",
+            copy(&[
+                ("query", "q"),
+                ("limit", "limit"),
+                ("offset", "offset"),
+                ("fuzzy", "fuzzy"),
+                ("fields", "fields"),
+                ("omit_empty", "omit_empty"),
+            ]),
+        )?,
         "agenda_free" => api(
             "free",
             copy(&[
@@ -353,6 +406,11 @@ fn call_tool(ctx: &Ctx, name: &str, a: &Json) -> Result<String, String> {
             "query",
             copy(&[
                 ("kind", "kind"),
+                ("from", "from"),
+                ("to", "to"),
+                ("days", "days"),
+                ("expand", "expand"),
+                ("include_subscriptions", "include_subscriptions"),
                 ("folder", "folder"),
                 ("calendars", "calendars"),
                 ("tags", "tags"),
@@ -368,9 +426,15 @@ fn call_tool(ctx: &Ctx, name: &str, a: &Json) -> Result<String, String> {
                 ("actionable", "actionable"),
                 ("include_deferred", "include_deferred"),
                 ("q", "q"),
+                ("fuzzy", "fuzzy"),
                 ("where", "where"),
                 ("sort", "sort"),
+                ("offset", "offset"),
                 ("limit", "limit"),
+                ("count_only", "count_only"),
+                ("group_by", "group_by"),
+                ("fields", "fields"),
+                ("omit_empty", "omit_empty"),
             ]),
         )?,
         "agenda_add" => api("add", copy(&[("text", "text"), ("folder", "folder")]))?,
@@ -391,19 +455,36 @@ fn call_tool(ctx: &Ctx, name: &str, a: &Json) -> Result<String, String> {
                 Json::obj().set("kind", if name == "agenda_add_event" { "event" } else { "task" }).set("fields", f),
             )?
         }
-        "agenda_get" => api("get", copy(&[("id", "id")]))?,
-        "agenda_update" => api("update", copy(&[("id", "id"), ("fields", "fields"), ("rev", "rev")]))?,
+        "agenda_get" => {
+            let mut p = copy(&[("id", "id"), ("fields", "fields"), ("omit_empty", "omit_empty")]);
+            if p.get("fields").is_null() {
+                p.insert("fields", vec!["all"]);
+                if p.get("omit_empty").is_null() {
+                    p.insert("omit_empty", true);
+                }
+            }
+            api("get", p)?
+        }
+        "agenda_update" => {
+            api("update", copy(&[("id", "id"), ("fields", "fields"), ("rev", "rev"), ("dry_run", "dry_run")]))?
+        }
         "agenda_move" => api(
             "move",
             copy(&[("id", "id"), ("start", "start"), ("end", "end"), ("occurrence", "occurrence"), ("scope", "scope")]),
         )?,
         "agenda_refile" => api(
             "refile",
-            copy(&[("id", "id"), ("folder", "folder"), ("name", "name"), ("update_refs", "update_refs")]),
+            copy(&[
+                ("id", "id"),
+                ("folder", "folder"),
+                ("name", "name"),
+                ("update_refs", "update_refs"),
+                ("dry_run", "dry_run"),
+            ]),
         )?,
-        "agenda_batch" => api("batch", copy(&[("ops", "ops"), ("label", "label")]))?,
+        "agenda_batch" => api("batch", copy(&[("ops", "ops"), ("label", "label"), ("dry_run", "dry_run")]))?,
         "agenda_complete_task" => api("task_done", copy(&[("id", "id"), ("done", "done")]))?,
-        "agenda_delete" => api("delete", copy(&[("id", "id"), ("occurrence", "occurrence")]))?,
+        "agenda_delete" => api("delete", copy(&[("id", "id"), ("occurrence", "occurrence"), ("dry_run", "dry_run")]))?,
         "agenda_tasks" => api(
             "tasks",
             copy(&[
@@ -414,6 +495,10 @@ fn call_tool(ctx: &Ctx, name: &str, a: &Json) -> Result<String, String> {
                 ("parent", "parent"),
                 ("include_done", "include_done"),
                 ("include_deferred", "include_deferred"),
+                ("limit", "limit"),
+                ("offset", "offset"),
+                ("fields", "fields"),
+                ("omit_empty", "omit_empty"),
             ]),
         )?,
         "agenda_conflicts" => api("conflicts", Json::obj())?,
@@ -421,7 +506,7 @@ fn call_tool(ctx: &Ctx, name: &str, a: &Json) -> Result<String, String> {
         "agenda_redo" => api("redo", Json::obj())?,
         _ => return Err(format!("outil inconnu : {name}")),
     };
-    Ok(v.to_pretty())
+    Ok(v.to_compact())
 }
 
 fn reply(out: &mut impl Write, id: &Json, result: Json) {
@@ -512,7 +597,14 @@ mod tests {
     fn protocole_mcp() {
         let dir = std::env::temp_dir().join(format!("agenda-mcp-{}", std::process::id()));
         let _ = std::fs::remove_dir_all(&dir);
-        let ctx = Ctx { api: agenda_core::Api::new(), json: false, dir: dir.clone() };
+        let ctx = Ctx {
+            api: agenda_core::Api::new(),
+            fmt: crate::Format::Text,
+            pretty: false,
+            fields: None,
+            omit_empty: None,
+            dir: dir.clone(),
+        };
         ctx.api.open_dir(&dir, true).unwrap();
         let run = |l: &str| {
             let mut out = Vec::new();
@@ -565,11 +657,11 @@ mod tests {
         let r = run(
             r#"{"jsonrpc":"2.0","id":13,"method":"tools/call","params":{"name":"agenda_batch","arguments":{"ops":[{"op":"create","kind":"task","fields":{"title":"Parent","folder":"projets/q4"}},{"op":"create","kind":"task","fields":{"title":"Enfant","folder":"projets/q4","parent":"$0"}}]}}}"#,
         );
-        assert!(r.contains(r#"\"count\": 2"#) && r.contains("\"isError\":false"), "{r}");
+        assert!(r.contains(r#"\"count\":2"#) && r.contains("\"isError\":false"), "{r}");
         let r = run(
             r#"{"jsonrpc":"2.0","id":14,"method":"tools/call","params":{"name":"agenda_refile","arguments":{"id":"tasks/projets/q4/parent.md","folder":"archives"}}}"#,
         );
-        assert!(r.contains("tasks/archives/parent.md") && r.contains(r#"\"updated_refs\": 1"#), "{r}");
+        assert!(r.contains("tasks/archives/parent.md") && r.contains(r#"\"updated_refs\":1"#), "{r}");
         let r =
             run(r#"{"jsonrpc":"2.0","id":8,"method":"tools/call","params":{"name":"agenda_brief","arguments":{}}}"#);
         assert!(r.contains("Rapport"));
